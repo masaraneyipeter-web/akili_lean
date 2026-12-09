@@ -9,3 +9,4 @@ apps/*/screenshots/
 .env.*
 !.env.example
 coverage
+dist-widget

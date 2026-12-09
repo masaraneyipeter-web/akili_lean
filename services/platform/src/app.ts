@@ -25,6 +25,18 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
     genReqId: () => crypto.randomUUID(),
   });
 
+  // An empty body with a JSON content type (common from fetch clients on action endpoints) is {}.
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    const text = String(body ?? '');
+    if (!text.trim()) return done(null, {});
+    try {
+      done(null, JSON.parse(text));
+    } catch {
+      const err = new Error('Body is not valid JSON') as Error & { statusCode: number };
+      err.statusCode = 400;
+      done(err, undefined);
+    }
+  });
   await app.register(cookie);
   await app.register(websocket, { options: { maxPayload: 64 * 1024 } });
 
