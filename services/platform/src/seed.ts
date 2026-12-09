@@ -90,11 +90,17 @@ export async function seed(ownerUrl: string, opts: { password?: string; log?: (m
         if ((u.skills as readonly string[]).includes(name)) await ins('agent_skill', o, { user_id: uid, skill_id: sid });
     }
 
+    // AI agents: one per end-client, disclosed by name, handing over below the threshold (Part 0 §0.10).
+    const aiAgentIds: Record<string, string> = {};
+    for (const o of organizations)
+      aiAgentIds[o.id] = await ins('ai_agent', o.id, { name: `${o.short} assistant`, persona_name: `${o.short} assistant`,
+        disclosure_text: `You're chatting with ${o.short}'s AI assistant. A person can join at any time — just ask.` });
+
     // Channels: a web chat widget per end-client (public keys, not secrets).
     for (const o of organizations) {
       const q = queues.find((x) => x.organizationId === o.id && (x.channel === 'web_chat' || x.channel === 'mixed')) ?? queues.find((x) => x.organizationId === o.id)!;
       await ins('channel_connection', o.id, { kind: 'web_chat', name: `${o.short} website`, public_key: widgetKeys[o.id], default_queue_id: queueIds[q.id],
-        config: { brandName: o.name, accent: o.color, greeting: `Hi! You're chatting with ${o.short}. How can we help?`, languages: ['en'] } });
+        config: { brandName: o.name, accent: o.color, greeting: `Hi! You're chatting with ${o.short}. How can we help?`, languages: ['en'], aiAgentId: aiAgentIds[o.id] } });
     }
 
     // Desk content: canned responses, dispositions, knowledge.

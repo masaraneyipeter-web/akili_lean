@@ -30,7 +30,9 @@ describe('demo seed', () => {
     await app.inject({ method: 'PUT', url: '/v1/me/state', headers: auth, payload: { state: 'available' } });
 
     const s = (await app.inject({ method: 'POST', url: '/v1/widget/sessions', payload: { key: 'wk_demo_nyota', name: 'Amina' } })).json();
+    expect(s.aiLed).toBe(true); // demo widgets start with the AI assistant
     await app.inject({ method: 'POST', url: '/v1/widget/messages', headers: { 'x-akili-visitor': s.token }, payload: { text: 'Hello' } });
+    expect((await app.inject({ method: 'POST', url: '/v1/widget/handover', headers: { 'x-akili-visitor': s.token } })).statusCode).toBeLessThan(300);
     const offers = await routeTenant(r.tenantId);
     expect(offers.find((o) => o.conversationId === s.conversationId)).toBeTruthy();
 

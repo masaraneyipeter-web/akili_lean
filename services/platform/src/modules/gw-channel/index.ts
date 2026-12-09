@@ -11,6 +11,7 @@ import { ulid } from '../../lib/ids';
 import { addMessage, closeConversation, createConversation, messageDto, startNextResponseClock, type Channel } from '../svc-conversation';
 import { resolveCustomer, type IdentityKind } from '../svc-customer';
 import { realtime } from '../svc-realtime';
+import { redactCardNumbers } from '../svc-guardrail';
 import { enqueueWork } from '../svc-routing';
 
 /**
@@ -58,7 +59,7 @@ export async function ingestInbound(tx: Tx, ctx: TenantContext, env: InboundEnve
       connectionId: env.connectionId, externalThreadId: env.externalThreadId ?? null, subject: env.subject ?? null,
       queueId: env.defaultQueueId, aiLed: env.aiLed, language: env.language ?? null });
   }
-  const msg = await addMessage(tx, ctx, { conversationId: conv.id, role: 'customer', kind: 'text', body: env.text,
+  const msg = await addMessage(tx, ctx, { conversationId: conv.id, role: 'customer', kind: 'text', body: redactCardNumbers(env.text),
     externalId: env.externalId ?? null, attachments: env.attachments ?? null });
   if (!msg) return { conversation: conv, message: null, duplicate: true };
   if (conv.assigned_user_id) await startNextResponseClock(tx, ctx, conv);

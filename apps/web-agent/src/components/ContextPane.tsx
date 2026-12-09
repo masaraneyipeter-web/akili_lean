@@ -1,4 +1,4 @@
-import { LIVE } from '@akili/client';
+import { api, LIVE } from '@akili/client';
 import { useShallow } from 'zustand/react/shallow';
 import { articles, customerById, langByCode, simFetch, tierEffectiveText, timelineFor, type Conversation, type Customer } from '@akili/testing';
 import { useQuery } from '@tanstack/react-query';
@@ -335,8 +335,13 @@ function Knowledge() {
   const [openId, setOpenId] = useState<string | null>(null);
   const q = useQuery({
     queryKey: ['kb', query],
-    queryFn: () => {
+    queryFn: async () => {
       const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      if (LIVE && words.length) {
+        // Live: the platform's full-text search ranks; the loaded list supplies the display record.
+        const r = await api<{ items: { id: string }[] }>('GET', `/v1/kb/search?q=${encodeURIComponent(query)}`);
+        return r.items.map((h) => articles.find((a) => a.id === h.id)).filter((a): a is (typeof articles)[number] => !!a);
+      }
       const res = articles
         .filter((a) => a.status === 'published')
         .map((a) => ({ a, score: words.reduce((s, w) => s + (a.title.toLowerCase().includes(w) ? 3 : 0) + (a.excerpt.toLowerCase().includes(w) ? 1 : 0), 0) }))

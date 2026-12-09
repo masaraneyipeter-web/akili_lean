@@ -1,9 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { registerChannel } from './gw-channel';
+import { registerAiOrchestrator } from './svc-ai-orchestrator';
+import { registerAiops } from './svc-aiops';
 import { registerAudit } from './svc-audit';
 import { registerConfig } from './svc-config';
 import { registerConversation } from './svc-conversation';
 import { registerCustomer } from './svc-customer';
+import { registerKnowledge } from './svc-knowledge';
 import { registerIdentity } from './svc-identity';
 import { registerPresence } from './svc-presence';
 import { registerRealtime } from './svc-realtime';
@@ -22,6 +25,9 @@ export function registerModules(app: FastifyInstance, opts: { workers: boolean }
   registerPresence(app, app.log);
   registerRouting(app);
   registerChannel(app);
+  registerKnowledge(app);
+  registerAiops(app);
+  registerAiOrchestrator(app.log);
   if (opts.workers) {
     let stop: (() => void) | undefined;
     app.addHook('onReady', async () => { stop = startRouter(app.log); });

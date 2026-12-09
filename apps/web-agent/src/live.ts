@@ -14,6 +14,7 @@ import {
   dispositions,
   organizations,
   tickets,
+  type Article,
   type Conversation,
   type Customer,
   type Message,
@@ -26,6 +27,18 @@ interface ServerCustomer {
   identities: { kind: string; masked: string; verified: boolean }[]; verified: boolean;
 }
 type ServerConversation = Omit<Conversation, 'state'> & { state: string; convState: string; customer: ServerCustomer | null; assignedUserId: string | null };
+
+interface ServerArticle { id: string; organizationId: string; title: string; body: string; locale: string; status: string; version: number; updatedAt: number; excerpt: string }
+
+/** Server articles are markdown with `## Heading` sections; the desk shows them as heading/text pairs. */
+export function adaptArticle(a: ServerArticle): Article {
+  const body = a.body.split(/^## /m).map((part) => part.trim()).filter(Boolean).map((part) => {
+    const nl = part.indexOf('\n');
+    return nl < 0 ? { heading: a.title, text: part } : { heading: part.slice(0, nl).trim(), text: part.slice(nl + 1).trim() };
+  });
+  return { id: a.id, kb: organizations.find((o) => o.id === a.organizationId)?.name ?? 'Shared knowledge', title: a.title, version: a.version, updatedAt: a.updatedAt,
+    status: a.status === 'published' ? 'published' : 'draft', language: a.locale, excerpt: a.excerpt, body, views: 0, helpful: 0 };
+}
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('') || '?';
 
@@ -239,12 +252,14 @@ export async function startLive(): Promise<Me> {
   articles.splice(0);
   tickets.splice(0);
 
-  const [convs, canned, disps, state] = await Promise.all([
+  const [convs, canned, disps, state, kb] = await Promise.all([
     api<{ items: ServerConversation[] }>('GET', '/v1/conversations?scope=mine'),
     api<{ items: { id: string; shortcut: string; title: string; text: string; scope: 'tenant' | 'organization' }[] }>('GET', '/v1/canned-responses'),
     api<{ items: { id: string; label: string; children: { id: string; label: string }[] }[] }>('GET', '/v1/dispositions'),
     api<{ state: string; reason: string | null; pendingState: string | null; since: string }>('GET', '/v1/me/state'),
+    api<{ items: ServerArticle[] }>('GET', '/v1/kb/articles'),
   ]);
+  articles.splice(0, articles.length, ...kb.items.filter((a) => a.status === 'published').map(adaptArticle));
   cannedResponses.splice(0, cannedResponses.length, ...canned.items);
   dispositions.splice(0, dispositions.length, ...disps.items);
   const conversations = convs.items.map(adaptConversation).filter((c): c is Conversation => !!c);
