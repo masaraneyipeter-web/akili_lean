@@ -26,7 +26,7 @@ export const useOrgFilter = create<{ org: OrgFilter; setOrg: (o: OrgFilter) => v
   },
 }));
 
-export const orgLabel = (o: OrgFilter) => (o === 'all' ? 'All organisations' : organizations.find((x) => x.id === o)!.name);
+export const orgLabel = (o: OrgFilter) => (o === 'all' ? 'All organisations' : organizations.find((x) => x.id === o)?.name ?? 'Unknown organisation');
 
 /** The org ids currently in scope. */
 export function useOrgIds(): readonly string[] {

@@ -8,6 +8,7 @@ import { CopyButton, HealthBadge, LockNote, Mono, OrgTag, type Health } from '..
 import { FormRow, Section, SelectRow, SwitchRow, TextRow } from '../components/form';
 import { Page } from '../components/page';
 import { VersionBar, VersionStatus, useVersioned } from '../components/versioning';
+import { LIVE } from '../lib/live';
 import { useAdmin, useScope } from '../store';
 
 /* ------------------------------------------------------------------ shared */
@@ -40,7 +41,7 @@ function ChannelTabs() {
 function useOrgPicker() {
   const orgs = useAdmin((s) => s.orgs);
   const { orgScope } = useScope();
-  const [org, setOrg] = useState(orgScope !== 'all' ? orgScope : orgs[0].id);
+  const [org, setOrg] = useState(orgScope !== 'all' ? orgScope : orgs[0]?.id ?? '');
   useEffect(() => {
     if (orgScope !== 'all') setOrg(orgScope);
   }, [orgScope]);
@@ -121,7 +122,7 @@ export function ChannelsOverviewPage() {
                         {a ? (
                           <Link to="/channels/whatsapp" className="block">
                             <HealthBadge status={a.status === 'connected' ? 'pass' : a.status === 'onboarding' ? 'pending' : 'off'}>{a.status === 'connected' ? 'Connected' : a.status === 'onboarding' ? 'Meta onboarding' : 'Not connected'}</HealthBadge>
-                            <span className="mt-0.5 block text-xs text-muted">{a.status === 'connected' ? `Quality ${a.qualityRating}` : `${a.onboardingSteps.filter((s) => s.done).length}/${a.onboardingSteps.length} steps`}</span>
+                            <span className="mt-0.5 block text-xs text-muted">{a.status === 'connected' ? (a.qualityRating ? `Quality ${a.qualityRating}` : '') : `${a.onboardingSteps.filter((s) => s.done).length}/${a.onboardingSteps.length} steps`}</span>
                           </Link>
                         ) : (
                           <HealthBadge status="off" />
@@ -385,7 +386,7 @@ function WhatsAppEditor({ id }: { id: string }) {
                   <Mono>{w.number}</Mono> · {w.bsp}
                 </div>
               </div>
-              {w.status !== 'connected' && (
+              {!LIVE && w.status !== 'connected' && (
                 <Button
                   size="sm"
                   disabled={checking}
@@ -402,7 +403,7 @@ function WhatsAppEditor({ id }: { id: string }) {
                 </Button>
               )}
             </div>
-            <ol className="grid gap-0 border-t border-border sm:grid-cols-4" aria-label={`Onboarding: ${done} of ${w.onboardingSteps.length} steps complete`}>
+            {w.onboardingSteps.length > 0 && <ol className="grid gap-0 border-t border-border sm:grid-cols-4" aria-label={`Onboarding: ${done} of ${w.onboardingSteps.length} steps complete`}>
               {w.onboardingSteps.map((s, i) => {
                 const current = !s.done && i === done;
                 return (
@@ -415,7 +416,7 @@ function WhatsAppEditor({ id }: { id: string }) {
                   </li>
                 );
               })}
-            </ol>
+            </ol>}
           </Card>
 
           <Card>
@@ -423,10 +424,12 @@ function WhatsAppEditor({ id }: { id: string }) {
               title="Message templates"
               description="Templates are reviewed by Meta. Only approved Utility and Authentication templates are used by AI and agents at MVP."
               actions={
-                <Button size="sm" onClick={() => setSubmit(true)}>
-                  <Plus />
-                  Submit template
-                </Button>
+                LIVE ? undefined : (
+                  <Button size="sm" onClick={() => setSubmit(true)}>
+                    <Plus />
+                    Submit template
+                  </Button>
+                )
               }
             />
             {w.templates.length ? (
@@ -685,10 +688,12 @@ function EmailEditor({ id }: { id: string }) {
               description={<Mono>{e.domain}</Mono>}
               icon={<ShieldCheck />}
               actions={
-                <Button size="xs" onClick={recheck} disabled={checking}>
-                  {checking ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-                  Re-check
-                </Button>
+                LIVE ? undefined : (
+                  <Button size="xs" onClick={recheck} disabled={checking}>
+                    {checking ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+                    Re-check
+                  </Button>
+                )
               }
             />
             <CardBody className="space-y-2">

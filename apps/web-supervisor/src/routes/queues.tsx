@@ -11,18 +11,16 @@ import {
   cn,
   BarList,
   Empty,
-  formatDuration,
-  formatSpan,
   OccupancyMeter,
   PageHeader,
-  pct,
   Table,
   Td,
   Th,
   TierPill,
   Tr,
 } from '@akili/ui';
-import { clock24 } from '../lib/format';
+import { LIVE } from '@akili/client';
+import { clock24, formatDuration, formatSpan, NA, pct } from '../lib/format';
 import { Link, useSearch } from '@tanstack/react-router';
 import { ArrowRight, CheckCircle2, Clock, Inbox } from 'lucide-react';
 import { Fact, OrgTag, PageSkeleton, StatusText } from '../components/common';
@@ -36,7 +34,7 @@ import { useNow } from '@akili/ui';
 function slaRisk(q: LiveQueue, now: number) {
   const lw = longestWaitSec(q, now);
   const drivers: string[] = [];
-  if (q.slaPct < q.slaTarget) drivers.push(`Service level ${pct(q.slaPct)} is below the ${pct(q.slaTarget)} target`);
+  if (Number.isFinite(q.slaPct) && q.slaPct < q.slaTarget) drivers.push(`Service level ${pct(q.slaPct)} is below the ${pct(q.slaTarget)} target`);
   if (q.agentsAvailable === 0 && q.waiting > 0) drivers.push('No agents available while customers are waiting');
   if (isMessaging(q) && lw > q.slaThresholdSec) drivers.push(`Oldest customer has waited ${formatDuration(lw * 1000)} — past the ${q.slaThresholdSec} s threshold`);
   if (q.waiting > q.agentsStaffed) drivers.push(`${q.waiting} waiting for ${q.agentsStaffed} staffed agents`);
@@ -82,7 +80,7 @@ function QueueListItem({ q, active, now }: { q: LiveQueue; active: boolean; now:
         <div>
           <div className="text-faint">Service level</div>
           <div className="pt-0.5 tabular">
-            <StatusText tone={queueSlaTone(q)}>{pct(q.slaPct)}</StatusText>
+            {Number.isFinite(q.slaPct) ? <StatusText tone={queueSlaTone(q)}>{pct(q.slaPct)}</StatusText> : <span className="text-faint">{NA}</span>}
           </div>
         </div>
       </div>
@@ -109,10 +107,12 @@ function QueueDetail({ q, agents, now }: { q: LiveQueue; agents: LiveAgent[]; no
                 <Clock className="size-3.5" aria-hidden />
                 {q.hours}
               </span>
-              <Badge tone="good">
-                <CheckCircle2 aria-hidden />
-                Open now
-              </Badge>
+              {!LIVE && (
+                <Badge tone="good">
+                  <CheckCircle2 aria-hidden />
+                  Open now
+                </Badge>
+              )}
             </div>
           </div>
           <div className="text-right text-xs text-muted">
@@ -141,11 +141,11 @@ function QueueDetail({ q, agents, now }: { q: LiveQueue; agents: LiveAgent[]; no
           <Fact label="Service level today">
             <span className="inline-flex items-baseline gap-1.5">
               <span className="text-xl font-semibold tabular">{pct(q.slaPct)}</span>
-              <StatusText tone={queueSlaTone(q)} className="text-xs" />
+              {Number.isFinite(q.slaPct) ? <StatusText tone={queueSlaTone(q)} className="text-xs" /> : <span className="text-xs text-muted">no answered items yet today</span>}
             </span>
           </Fact>
           <Fact label="ASA">
-            <span className="text-xl font-semibold tabular">{isMessaging(q) ? `${Math.round(q.asaSec)}s` : '—'}</span>
+            <span className="text-xl font-semibold tabular">{isMessaging(q) && (!LIVE || q.handled > 0) ? `${Math.round(q.asaSec)}s` : NA}</span>
           </Fact>
           <Fact label="Agents available / staffed">
             <span className="tabular">
@@ -160,10 +160,11 @@ function QueueDetail({ q, agents, now }: { q: LiveQueue; agents: LiveAgent[]; no
           <Fact label="AI containment">
             <span className="tabular">
               {pct(q.aiContainment)} <span className="text-xs text-muted">· {q.aiActive} AI live now</span>
+              {LIVE && <span className="block text-[11px] text-muted">{q.aiContained} of {q.aiEligible} AI-led today</span>}
             </span>
           </Fact>
           <Fact label="Callbacks outstanding">
-            <span className="tabular">{q.callbacksOutstanding}</span>
+            <span className="tabular">{Number.isFinite(q.callbacksOutstanding) ? q.callbacksOutstanding : <span className="text-faint" title="Callbacks are not offered in this deployment">{NA}</span>}</span>
           </Fact>
         </dl>
       </Card>
@@ -177,8 +178,9 @@ function QueueDetail({ q, agents, now }: { q: LiveQueue; agents: LiveAgent[]; no
           <BarList items={dist.labels.map((l, i) => ({ label: l, value: dist.values[i] }))} max={Math.max(3, ...dist.values)} color="var(--series-1)" />
         </ChartFrame>
         <Card>
-          <CardHeader title="SLA risk" description="Projection to the end of the current 30-minute interval" />
+          <CardHeader title="SLA risk" description={LIVE ? 'What is pushing this queue off target right now' : 'Projection to the end of the current 30-minute interval'} />
           <div className="px-4 pb-4">
+            {!LIVE && (<>
             <div className="flex items-end gap-3">
               <span className="text-3xl font-semibold tabular text-fg">{pct(risk.projected)}</span>
               <span className="pb-1 text-sm text-muted">projected vs {pct(q.slaTarget)} target</span>
@@ -193,6 +195,7 @@ function QueueDetail({ q, agents, now }: { q: LiveQueue; agents: LiveAgent[]; no
               />
               <div className="absolute -top-1 h-4 w-0.5 bg-fg" style={{ left: `${q.slaTarget * 100}%` }} title="Target" aria-hidden />
             </div>
+            </>)}
             {risk.drivers.length ? (
               <ul className="mt-3 space-y-1 text-xs text-fg">
                 {risk.drivers.map((d) => (
@@ -205,7 +208,7 @@ function QueueDetail({ q, agents, now }: { q: LiveQueue; agents: LiveAgent[]; no
                 ))}
               </ul>
             ) : (
-              <p className="mt-3 text-xs text-muted">No risk drivers — staffing covers current demand.</p>
+              <p className={cn('text-xs text-muted', !LIVE && 'mt-3')}>No risk drivers — staffing covers current demand.</p>
             )}
           </div>
         </Card>
@@ -213,7 +216,9 @@ function QueueDetail({ q, agents, now }: { q: LiveQueue; agents: LiveAgent[]; no
 
       <Card>
         <CardHeader title="Items at risk" description="Work items most likely to breach, with the reason" />
-        {q.atRisk.length ? (
+        {LIVE ? (
+          <p className="px-4 pb-4 text-sm text-muted">Not available in this deployment yet: waiting items are not scored for breach risk. The wait distribution above shows each item’s real age.</p>
+        ) : q.atRisk.length ? (
           <Table>
             <thead>
               <tr>
@@ -258,9 +263,11 @@ function QueueDetail({ q, agents, now }: { q: LiveQueue; agents: LiveAgent[]; no
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Card>
-          <CardHeader title="Overflow activity" description={overflowed ? `${overflowed} items overflowed today` : 'No overflow today'} />
+          <CardHeader title="Overflow activity" description={LIVE ? 'Overflow between queues' : overflowed ? `${overflowed} items overflowed today` : 'No overflow today'} />
           <div className="px-4 pb-4">
-            {q.overflow.length ? (
+            {LIVE ? (
+              <p className="text-sm text-muted">Not available in this deployment yet: queues do not overflow to one another.</p>
+            ) : q.overflow.length ? (
               <ul className="space-y-2">
                 {q.overflow.map((o) => (
                   <li key={o.id} className="flex items-start gap-3 text-sm">
@@ -280,10 +287,11 @@ function QueueDetail({ q, agents, now }: { q: LiveQueue; agents: LiveAgent[]; no
           </div>
         </Card>
         <Card>
-          <CardHeader title="Routing" description="Skills and languages this queue requires" />
+          <CardHeader title="Routing" description={LIVE ? 'Language this queue serves and the people serving it' : 'Skills and languages this queue requires'} />
           <div className="space-y-3 px-4 pb-4 text-sm">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="w-20 text-xs text-muted">Skills</span>
+              {LIVE && !q.skills.length && <span className="text-xs text-faint">Not used for routing yet</span>}
               {q.skills.map((s) => (
                 <Badge key={s} tone="outline">
                   {s}

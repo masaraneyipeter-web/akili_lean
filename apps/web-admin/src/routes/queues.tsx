@@ -8,6 +8,7 @@ import { KV, LockNote, OrgTag, fmtSeconds } from '../components/bits';
 import { ChoiceCards, FormRow, NumberInput, Section, SwitchRow, TextRow, ToggleChip } from '../components/form';
 import { Page } from '../components/page';
 import { VersionBar, VersionCell, useVersioned } from '../components/versioning';
+import { LIVE, newId } from '../lib/live';
 import { useAdmin, useScope } from '../store';
 
 const CHANNELS: Channel[] = ['web_chat', 'whatsapp', 'email'];
@@ -138,7 +139,7 @@ function CreateQueueDialog({ open, onOpenChange }: { open: boolean; onOpenChange
   const scope = useAdmin((s) => s.orgScope);
   const navigate = useNavigate();
   const [name, setName] = useState('');
-  const [org, setOrg] = useState(scope === 'all' ? 'org_nyota' : scope);
+  const [org, setOrg] = useState(scope === 'all' ? (LIVE ? orgs[0]?.id ?? '' : 'org_nyota') : scope);
   const nameId = useId();
   const orgId = useId();
   return (
@@ -148,12 +149,12 @@ function CreateQueueDialog({ open, onOpenChange }: { open: boolean; onOpenChange
           onSubmit={(e) => {
             e.preventDefault();
             if (!name.trim()) return;
-            const id = `q_${Date.now().toString(36)}`;
+            const id = newId('q');
             const o = orgs.find((x) => x.id === org)!;
             const q: Omit<QueueConfig, 'meta'> = {
               id, name: `${o.short} · ${name.trim()}`, organizationId: org, description: '', channels: ['web_chat'], skills: [], languages: ['en'], strategy: 'longest_idle', priorityRules: [], overflow: [],
               concurrency: { web_chat: 0.25, whatsapp: 0.25, email: 0.15 }, maxConcurrentItems: 3, offerTimeoutSec: 20, wrapUpSec: 60, dispositionRequired: true, aiFirst: true,
-              slaPolicyId: sla.find((p) => p.organizationId === org)?.id ?? sla[0].id, calendarId: cals.find((c) => c.organizationId === org)?.id ?? cals[0].id, serviceLevel: { pct: 80, withinSec: 60 },
+              slaPolicyId: sla.find((p) => p.organizationId === org)?.id ?? sla[0]?.id ?? '', calendarId: cals.find((c) => c.organizationId === org)?.id ?? cals[0]?.id ?? '', serviceLevel: { pct: 80, withinSec: 60 },
             };
             create('queues', q);
             onOpenChange(false);
@@ -201,6 +202,8 @@ export function QueueEditorPage() {
   const sla = useAdmin((s) => s.slaPolicies);
   const cals = useAdmin((s) => s.calendars);
   const queues = useAdmin((s) => s.queues);
+  const activeAgents = useAdmin((s) => s.users.filter((u) => u.roleId === 'role_agent' && u.status === 'active').length);
+  const anyAgent = LIVE ? activeAgents : 51;
   if (!form || !entity) {
     return (
       <Page title="Queue not found">
@@ -216,7 +219,7 @@ export function QueueEditorPage() {
 
   // Live preview: eligible agents at each overflow step (approximation from skill distribution)
   const eligibleFor = (reqs: { skillId: string; minProficiency: number }[]) =>
-    reqs.length === 0 ? 51 : Math.min(...reqs.map((r) => skills.find((s) => s.id === r.skillId)?.distribution.slice(r.minProficiency - 1).reduce((a, b) => a + b, 0) ?? 0));
+    reqs.length === 0 ? anyAgent : Math.min(...reqs.map((r) => skills.find((s) => s.id === r.skillId)?.distribution.slice(r.minProficiency - 1).reduce((a, b) => a + b, 0) ?? 0));
   let reqs = q.skills;
   const ladder = [{ label: 'On arrival', reqs, sec: 0, eligible: eligibleFor(reqs), extra: '' }];
   for (const st of [...q.overflow].sort((a, b) => a.afterSec - b.afterSec)) {

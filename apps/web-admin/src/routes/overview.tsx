@@ -5,6 +5,7 @@ import { ArrowRight, Bot, CheckCircle2, Circle, CircleDashed, Cloud, Code2, GitC
 import type { ReactNode } from 'react';
 import { HealthBadge, Meter, OrgTag, usd, type Health } from '../components/bits';
 import { Page } from '../components/page';
+import { LIVE } from '../lib/live';
 import { useAdmin } from '../store';
 import { actionLabel } from './audit';
 
@@ -23,13 +24,13 @@ function useChecklist(): Step[] {
   const unbound = s.queues.filter((q) => !s.slaPolicies.some((p) => p.id === q.slaPolicyId)).length;
   const staleKb = s.knowledgeBases.filter((k) => k.status === 'stale').length;
   return [
-    { label: 'Organisations created', detail: `${s.orgs.length} end-client organisations with branding, jurisdiction and residency`, state: 'done', to: '/organisations', cta: 'Review' },
-    { label: 'Channels connected', detail: `${channelsOk} of ${channelsTotal} channel connections healthy — Nyota WhatsApp in Meta onboarding${emailOk < s.email.length ? ', a DKIM record is failing' : ''}`, state: channelsOk === channelsTotal ? 'done' : 'partial', to: '/channels', cta: 'Fix channels' },
-    { label: 'Queues & routing', detail: `${s.queues.length} queues with skills, language and overflow · ${s.skills.length} skills · ${s.calendars.length} calendars`, state: 'done', to: '/queues', cta: 'Review' },
+    { label: 'Organisations created', detail: LIVE ? `${s.orgs.length} end-client organisation${s.orgs.length === 1 ? '' : 's'}` : `${s.orgs.length} end-client organisations with branding, jurisdiction and residency`, state: s.orgs.length ? 'done' : 'todo', to: '/organisations', cta: 'Review' },
+    { label: 'Channels connected', detail: LIVE ? `${channelsOk} of ${channelsTotal} channel connections active` : `${channelsOk} of ${channelsTotal} channel connections healthy — Nyota WhatsApp in Meta onboarding${emailOk < s.email.length ? ', a DKIM record is failing' : ''}`, state: channelsOk === channelsTotal ? 'done' : 'partial', to: '/channels', cta: 'Fix channels' },
+    { label: 'Queues & routing', detail: `${s.queues.length} queues with skills, language and overflow · ${s.skills.length} skills · ${s.calendars.length} calendars`, state: s.queues.length ? 'done' : 'todo', to: '/queues', cta: 'Review' },
     { label: 'SLA policies bound', detail: unbound ? `${unbound} queue(s) without an SLA policy` : `${s.slaPolicies.length} policies published · every queue bound to a policy and a calendar`, state: unbound ? 'partial' : 'done', to: '/sla', cta: 'Review' },
-    { label: 'AI agents published', detail: `${aiLive} of ${s.aiAgents.length} live${aiLive < s.aiAgents.length ? ' — Mlima Assist has an unpublished draft' : ''} · disclosure on 100% of AI conversations`, state: aiLive === s.aiAgents.length ? 'done' : 'partial', to: '/ai/agents', cta: aiLive < s.aiAgents.length ? 'Publish' : 'Review' },
-    { label: 'Knowledge ingested', detail: `${s.knowledgeBases.length} knowledge bases · ${s.knowledgeBases.reduce((a, k) => a + k.chunks, 0).toLocaleString()} chunks${staleKb ? ` · ${staleKb} not refreshed for a week` : ''}`, state: staleKb ? 'partial' : 'done', to: '/knowledge', cta: staleKb ? 'Re-ingest' : 'Review' },
-    { label: 'Users invited', detail: `${s.users.filter((u) => u.status !== 'suspended').length} of ${tenantProfile.seats} seats · ${invited} invites pending${mfaGaps ? ` · ${mfaGaps} required MFA not enrolled` : ''}`, state: mfaGaps ? 'partial' : 'done', to: '/users', cta: mfaGaps ? 'Resolve MFA' : 'Review' },
+    { label: 'AI agents published', detail: `${aiLive} of ${s.aiAgents.length} live${aiLive < s.aiAgents.length ? (LIVE ? '' : ' — Mlima Assist has an unpublished draft') : ''} · disclosure on 100% of AI conversations`, state: aiLive === s.aiAgents.length ? 'done' : 'partial', to: '/ai/agents', cta: aiLive < s.aiAgents.length ? 'Publish' : 'Review' },
+    { label: 'Knowledge ingested', detail: LIVE ? `${s.articles.length} articles in ${s.knowledgeBases.length} knowledge bases` : `${s.knowledgeBases.length} knowledge bases · ${s.knowledgeBases.reduce((a, k) => a + k.chunks, 0).toLocaleString()} chunks${staleKb ? ` · ${staleKb} not refreshed for a week` : ''}`, state: staleKb ? 'partial' : 'done', to: '/knowledge', cta: staleKb ? 'Re-ingest' : 'Review' },
+    { label: 'Users invited', detail: LIVE ? `${s.users.filter((u) => u.status === 'active').length} active · ${invited} invites pending` : `${s.users.filter((u) => u.status !== 'suspended').length} of ${tenantProfile.seats} seats · ${invited} invites pending${mfaGaps ? ` · ${mfaGaps} required MFA not enrolled` : ''}`, state: mfaGaps ? 'partial' : 'done', to: '/users', cta: mfaGaps ? 'Resolve MFA' : 'Review' },
   ];
 }
 
@@ -45,7 +46,11 @@ export function OverviewPage() {
   return (
     <Page
       title="Overview"
-      description="Savanna CX is provisioned, configured and serving traffic — entirely from this console, with no engineering involvement and no deployment."
+      description={
+        LIVE
+          ? `${tenantProfile.name}: what is set up, what is running, and what changed recently.`
+          : 'Savanna CX is provisioned, configured and serving traffic — entirely from this console, with no engineering involvement and no deployment.'
+      }
       actions={
         <>
           <Link to="/readiness" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>
@@ -143,7 +148,7 @@ export function OverviewPage() {
 function Hero({ configChanges }: { configChanges: number }) {
   const orgs = useAdmin((s) => s.orgs);
   const stages: { icon: ReactNode; label: string; detail: string }[] = [
-    { icon: <Cloud />, label: 'Provisioned', detail: `${timeAgo(tenantProfile.provisionedAt)} · cell ${tenantProfile.cell}` },
+    { icon: <Cloud />, label: 'Provisioned', detail: LIVE ? timeAgo(tenantProfile.provisionedAt) : `${timeAgo(tenantProfile.provisionedAt)} · cell ${tenantProfile.cell}` },
     { icon: <GitCommitVertical />, label: 'Configured', detail: `${configChanges} config versions published` },
     { icon: <Rocket />, label: 'Serving traffic', detail: `${orgs.length} organisations live` },
   ];
@@ -176,7 +181,7 @@ function Hero({ configChanges }: { configChanges: number }) {
         <dl className="grid grid-cols-2 border-t border-border bg-surface-2/50 lg:border-l lg:border-t-0">
           <HeroStat icon={<Code2 />} label="Engineering tickets raised" value="0" />
           <HeroStat icon={<Server />} label="Deployments for configuration" value="0" />
-          <HeroStat icon={<Bot />} label="Conversations · 30 days" value={num(usageSummary.conversations30d)} />
+          <HeroStat icon={<Bot />} label={LIVE ? 'AI-led conversations · 30 days' : 'Conversations · 30 days'} value={num(usageSummary.conversations30d)} />
           <HeroStat icon={<CheckCircle2 />} label="AI disclosure coverage" value="100%" />
         </dl>
       </div>
@@ -200,8 +205,33 @@ function PlanUsage() {
   const users = useAdmin((s) => s.users);
   const agents = useAdmin((s) => s.aiAgents);
   const seats = users.filter((u) => u.status !== 'suspended').length;
-  const verified = ledgerLines.filter((l) => l.classification === 'verified').length;
+  const summary = useAdmin((s) => s.ledgerSummary);
+  const verified = summary ? summary.verified : ledgerLines.filter((l) => l.classification === 'verified').length;
   const spend = agents.reduce((a, g) => a + g.spentUsd, 0);
+  if (LIVE)
+    return (
+      <Card>
+        <CardHeader title="Usage" description="This month" actions={<Badge tone="outline">{tenantProfile.billingCurrency}</Badge>} />
+        <CardBody className="space-y-4">
+          <UsageRow label="Users" value={`${seats}`} hint={`${users.filter((u) => u.status === 'invited').length} invitations not yet accepted`}>
+            <span />
+          </UsageRow>
+          <UsageRow label="Verified resolutions" value={num(verified)} hint={`${num(tenantProfile.verifiedIncluded)} free each month · ${num(Math.max(0, verified - tenantProfile.verifiedIncluded))} billable`}>
+            <Meter value={Math.min(verified, tenantProfile.verifiedIncluded)} max={Math.max(1, tenantProfile.verifiedIncluded)} warnAt={0.9} label="Free allowance used" />
+          </UsageRow>
+          <UsageRow label="AI spend" value={`${usd(spend, 2)} / ${usd(tenantProfile.aiBudgetUsd, 0)}`} hint="Sum of each AI agent's monthly budget">
+            <Meter value={spend} max={Math.max(1, tenantProfile.aiBudgetUsd)} warnAt={0.8} label="AI budget used" />
+          </UsageRow>
+          <div className="rounded-md border border-border bg-surface-2 px-3 py-2 text-xs text-muted">
+            Contained and assisted resolutions are always free. Only verified resolutions are billed, and every line is explainable in the{' '}
+            <Link to="/ledger" className="font-medium text-primary hover:underline">
+              Resolution Ledger
+            </Link>
+            .
+          </div>
+        </CardBody>
+      </Card>
+    );
   return (
     <Card>
       <CardHeader title="Plan usage" description={`${tenantProfile.plan} plan · current statement period`} actions={<Badge tone="outline">{tenantProfile.billingCurrency}</Badge>} />
@@ -290,8 +320,8 @@ function ChannelHealth() {
                     <OrgTag id={o.id} />
                   </td>
                   <td className="py-2.5 pr-2">{w?.status === 'live' ? cell('pass', 'Live') : cell('off', 'Not installed')}</td>
-                  <td className="py-2.5 pr-2">{a?.status === 'connected' ? cell('pass', `Live · ${a.qualityRating}`) : a?.status === 'onboarding' ? cell('pending', 'Meta onboarding') : cell('off', 'Not connected')}</td>
-                  <td className="py-2.5">{eFail ? cell('fail', 'DKIM failing') : eWarn ? cell('warn', 'DMARC p=none') : cell('pass', 'Authenticated')}</td>
+                  <td className="py-2.5 pr-2">{a?.status === 'connected' ? cell('pass', a.qualityRating ? `Live · ${a.qualityRating}` : 'Live') : a?.status === 'onboarding' ? cell('pending', 'Meta onboarding') : cell('off', 'Not connected')}</td>
+                  <td className="py-2.5">{LIVE ? (e ? cell('pass', 'Connected') : cell('off', 'Not connected')) : eFail ? cell('fail', 'DKIM failing') : eWarn ? cell('warn', 'DMARC p=none') : cell('pass', 'Authenticated')}</td>
                 </tr>
               );
             })}

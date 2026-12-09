@@ -1,6 +1,6 @@
 import { metricDef, orgById } from '@akili/testing';
-import { Card, cn, Popover, PopoverContent, PopoverTrigger, Skeleton, Sparkline, useNow } from '@akili/ui';
-import { AlertOctagon, AlertCircle, CheckCircle2, Info, TriangleAlert } from 'lucide-react';
+import { Card, cn, Empty, PageHeader, Popover, PopoverContent, PopoverTrigger, Skeleton, Sparkline, useNow } from '@akili/ui';
+import { AlertOctagon, AlertCircle, CheckCircle2, Construction, Info, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Tone } from '../lib/derive';
 import { useLive } from '../store/live';
@@ -125,7 +125,7 @@ export function LiveIndicator({ large }: { large?: boolean }) {
 
 /* --------------------------------------------------------------- Org dot */
 export function OrgTag({ orgId, short, className }: { orgId: string; short?: boolean; className?: string }) {
-  const o = orgById(orgId);
+  const o = orgById(orgId) ?? { color: 'var(--border-strong)', short: 'Unknown', name: 'Unknown organisation' };
   return (
     <span className={cn('inline-flex min-w-0 items-center gap-1.5 text-xs text-muted', className)}>
       <span className="size-2 shrink-0 rounded-sm" style={{ background: o.color }} aria-hidden />
@@ -175,5 +175,30 @@ export function Fact({ label, children, className }: { label: string; children: 
       <dt className="text-[11px] font-medium uppercase tracking-wide text-faint">{label}</dt>
       <dd className="mt-0.5 text-sm text-fg">{children}</dd>
     </div>
+  );
+}
+
+/* ------------------------------------------------- Not in this deployment */
+/** Live mode: a page whose backend does not exist yet. Shown instead of demo records, never next to real ones. */
+export function NotAvailablePage({ title, description, detail }: { title: string; description: string; detail: string }) {
+  return (
+    <div className="p-6">
+      <PageHeader title={title} description={description} />
+      <Card>
+        <Empty icon={<Construction />} title="Not available in this deployment yet" className="py-16">
+          {detail}
+        </Empty>
+      </Card>
+    </div>
+  );
+}
+
+/** Live mode: a section whose data the platform does not produce yet. */
+export function NotAvailableNote({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Card className="px-4 py-3">
+      <div className="text-sm font-medium text-fg">{title}</div>
+      <p className="mt-0.5 text-xs text-muted">Not available in this deployment yet. {children}</p>
+    </Card>
   );
 }

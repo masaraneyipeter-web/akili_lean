@@ -7,6 +7,7 @@ import { HealthBadge, LockNote, Mono, OrgTag } from '../components/bits';
 import { FormRow, Section, TextRow } from '../components/form';
 import { Page } from '../components/page';
 import { VersionBar, VersionCell, useVersioned } from '../components/versioning';
+import { LIVE } from '../lib/live';
 import { useAdmin, useScope } from '../store';
 
 function articleState(a: AdminArticle) {
@@ -31,10 +32,12 @@ export function KnowledgePage() {
       description="Knowledge bases ground the AI and power agent suggestions. Only published article versions are retrieved; every AI answer cites the version it used."
       wide
       actions={
-        <Button size="sm" variant="primary" onClick={() => setIngestFor((visibleKbs.find((k) => k.status === 'stale') ?? visibleKbs[0] ?? kbs[0]).id)}>
-          <Upload />
-          Ingest from URL or document
-        </Button>
+        LIVE ? undefined : (
+          <Button size="sm" variant="primary" onClick={() => setIngestFor((visibleKbs.find((k) => k.status === 'stale') ?? visibleKbs[0] ?? kbs[0]).id)}>
+            <Upload />
+            Ingest from URL or document
+          </Button>
+        )
       }
     >
       <div className="mb-4 grid gap-3 md:grid-cols-3">
@@ -63,11 +66,11 @@ export function KnowledgePage() {
                   <dd className="text-[15px] font-semibold tabular text-fg">{k.articleCount}</dd>
                 </div>
                 <div>
-                  <dt className="text-[11px] text-muted">Chunks</dt>
-                  <dd className="text-[15px] font-semibold tabular text-fg">{k.chunks.toLocaleString()}</dd>
+                  <dt className="text-[11px] text-muted">{LIVE ? 'Languages' : 'Chunks'}</dt>
+                  <dd className="text-[15px] font-semibold tabular text-fg">{LIVE ? k.languages.length : k.chunks.toLocaleString()}</dd>
                 </div>
                 <div>
-                  <dt className="text-[11px] text-muted">Last ingest</dt>
+                  <dt className="text-[11px] text-muted">{LIVE ? 'Last change' : 'Last ingest'}</dt>
                   <dd className={cn('text-[13px] font-medium', k.status === 'stale' ? 'text-warn' : 'text-fg')}>{timeAgo(k.lastIngest)}</dd>
                 </div>
               </dl>
@@ -79,10 +82,12 @@ export function KnowledgePage() {
                     {usedBy.length ? `Grounds ${usedBy.map((a) => a.name).join(', ')}` : 'Not used by an AI agent'}
                   </span>
                 </span>
-                <Button size="xs" variant={k.status === 'stale' ? 'primary' : 'secondary'} onClick={() => setIngestFor(k.id)}>
-                  <Upload />
-                  Ingest
-                </Button>
+                {!LIVE && (
+                  <Button size="xs" variant={k.status === 'stale' ? 'primary' : 'secondary'} onClick={() => setIngestFor(k.id)}>
+                    <Upload />
+                    Ingest
+                  </Button>
+                )}
               </div>
             </Card>
           );

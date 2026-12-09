@@ -1,3 +1,4 @@
+import { LIVE, useAccountSecurity } from '@akili/client';
 import { adminMe, tenantProfile } from '@akili/testing';
 import {
   Avatar,
@@ -90,34 +91,36 @@ function TopBar() {
           <Kbd>K</Kbd>
         </button>
       </div>
-      <DemoTag className="ml-1" />
+      {!LIVE && <DemoTag className="ml-1" />}
       <ThemeToggle />
       <UserMenu />
     </>
   );
 }
 
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join('');
+
 function TenantSwitcher() {
   return (
     <Menu>
       <MenuTrigger className="inline-flex h-8 min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left hover:bg-surface-2" aria-label="Switch tenant">
         <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-fg text-[10px] font-bold text-bg" aria-hidden>
-          SC
+          {LIVE ? initials(tenantProfile.name) : 'SC'}
         </span>
         <span className="truncate text-[13px] font-semibold text-fg">{tenantProfile.name}</span>
         <span className="hidden truncate text-xs text-muted xl:inline">
-          {tenantProfile.kind} · cell {tenantProfile.cell} · {tenantProfile.plan} plan
+          {LIVE ? 'Tenant' : `${tenantProfile.kind} · cell ${tenantProfile.cell} · ${tenantProfile.plan} plan`}
         </span>
         <ChevronsUpDown className="size-3.5 shrink-0 text-faint" aria-hidden />
       </MenuTrigger>
       <MenuContent className="w-80">
         <MenuLabel>Tenant</MenuLabel>
         <MenuItem>
-          <span className="inline-flex size-6 items-center justify-center rounded-md bg-fg text-[10px] font-bold text-bg">SC</span>
+          <span className="inline-flex size-6 items-center justify-center rounded-md bg-fg text-[10px] font-bold text-bg">{LIVE ? initials(tenantProfile.name) : 'SC'}</span>
           <span className="flex min-w-0 flex-col">
             <span className="font-medium">{tenantProfile.name}</span>
             <span className="text-xs text-muted">
-              {tenantProfile.kind} · cell {tenantProfile.cell} ({tenantProfile.cellLocation}) · {tenantProfile.plan} plan · {tenantProfile.seats} seats
+              {LIVE ? `${tenantProfile.seats} users` : `${tenantProfile.kind} · cell ${tenantProfile.cell} (${tenantProfile.cellLocation}) · ${tenantProfile.plan} plan · ${tenantProfile.seats} seats`}
             </span>
           </span>
           <Check className="ml-auto" />
@@ -172,30 +175,56 @@ function OrgScope() {
 }
 
 function UserMenu() {
+  const account = useAccountSecurity();
   return (
-    <Menu>
-      <MenuTrigger className="ml-1 cursor-pointer rounded-full" aria-label={`Account: ${adminMe.name}`}>
-        <Avatar initials={adminMe.initials} color="#0b6e64" size="sm" />
-      </MenuTrigger>
-      <MenuContent align="end" className="w-64">
-        <div className="px-2 py-1.5">
-          <div className="text-sm font-medium text-fg">{adminMe.name}</div>
-          <div className="text-xs text-muted">{adminMe.email}</div>
-          <div className="mt-1.5 flex gap-1">
-            <Badge tone="primary">{adminMe.role}</Badge>
-            <Badge tone="good">
-              <ShieldCheck aria-hidden />
-              MFA enrolled
-            </Badge>
+    <>
+      <Menu>
+        <MenuTrigger className="ml-1 cursor-pointer rounded-full" aria-label={`Account: ${adminMe.name}`}>
+          <Avatar initials={adminMe.initials} color="#0b6e64" size="sm" />
+        </MenuTrigger>
+        <MenuContent align="end" className="w-64">
+          <div className="px-2 py-1.5">
+            <div className="text-sm font-medium text-fg">{adminMe.name}</div>
+            <div className="text-xs text-muted">{adminMe.email}</div>
+            <div className="mt-1.5 flex gap-1">
+              <Badge tone="primary">{adminMe.role}</Badge>
+              {account.live ? (
+                account.mfaEnabled && (
+                  <Badge tone="good">
+                    <ShieldCheck aria-hidden />
+                    Two-factor on
+                  </Badge>
+                )
+              ) : (
+                <Badge tone="good">
+                  <ShieldCheck aria-hidden />
+                  MFA enrolled
+                </Badge>
+              )}
+            </div>
           </div>
-        </div>
-        <MenuSeparator />
-        <MenuItem onSelect={() => toast('Signed out (demo)', { body: 'In the demo the session stays open.' })}>
-          <LogOut />
-          Sign out
-        </MenuItem>
-      </MenuContent>
-    </Menu>
+          <MenuSeparator />
+          {account.live ? (
+            <>
+              <MenuItem onSelect={account.openTwoFactor} disabled={account.mfaEnabled !== false}>
+                <ShieldCheck />
+                {account.mfaEnabled ? 'Two-factor sign-in is on' : 'Turn on two-factor sign-in'}
+              </MenuItem>
+              <MenuItem onSelect={() => void account.signOut()}>
+                <LogOut />
+                Sign out
+              </MenuItem>
+            </>
+          ) : (
+            <MenuItem onSelect={() => toast('Signed out (demo)', { body: 'In the demo the session stays open.' })}>
+              <LogOut />
+              Sign out
+            </MenuItem>
+          )}
+        </MenuContent>
+      </Menu>
+      {account.dialog}
+    </>
   );
 }
 

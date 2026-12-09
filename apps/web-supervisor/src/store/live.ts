@@ -20,6 +20,7 @@ import {
   type QueueLiveSeed,
 } from '@akili/testing';
 import { bus } from '@akili/testing';
+import { LIVE } from '@akili/client';
 import { create } from 'zustand';
 import { SUPERVISOR } from '../lib/constants';
 
@@ -27,12 +28,18 @@ export interface LiveQueue extends Queue, Omit<QueueLiveSeed, 'queueId'> {
   oldestAt: number;
   baseSla: number;
   baseAi: number;
+  /** Live mode: today's service-level numerator and denominator, and the age (s) of each waiting item. */
+  slMet?: number;
+  slEligible?: number;
+  waitSecs?: number[];
 }
 export interface LiveAgent extends Agent {
   orgIds: string[];
   baseOcc: number;
   baseRtt: number;
   pending?: { state: AgentState; reason: string };
+  /** Live mode: whether the agent's desktop holds a socket now. */
+  online?: boolean;
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -334,11 +341,14 @@ export const useLive = create<LiveStore>((set, get) => {
   };
 });
 
-/** Start the simulated feed: 5 s aggregate tick, paused while the tab is hidden, plus the cross-tab demo bus. */
+/**
+ * Start the feed: a 5 s tick, paused while the tab is hidden. In demo mode the tick is the simulation plus
+ * the cross-tab demo bus; in live mode `tick` polls the platform's floor (installed by src/live.ts).
+ */
 export function startLiveFeed() {
   const st = useLive.getState();
-  for (const e of bus.history()) st.applyBus(e);
-  const unsub = bus.subscribe((e) => useLive.getState().applyBus(e));
+  if (!LIVE) for (const e of bus.history()) st.applyBus(e);
+  const unsub = LIVE ? () => {} : bus.subscribe((e) => useLive.getState().applyBus(e));
   const timer = setInterval(() => {
     if (!document.hidden) useLive.getState().tick();
   }, 5000);

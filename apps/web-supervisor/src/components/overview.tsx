@@ -7,8 +7,6 @@ import {
   ChannelIcon,
   ChartFrame,
   cn,
-  formatDuration,
-  formatSpan,
   Legend,
   LineChart,
   StackedBar,
@@ -20,6 +18,8 @@ import {
 import { Link } from '@tanstack/react-router';
 import { ArrowRight, ArrowRightLeft, ChevronRight, ClipboardCheck, Clock, Gauge, Layers, TrendingDown } from 'lucide-react';
 import { useMemo, type ReactNode } from 'react';
+import { LIVE } from '@akili/client';
+import { formatDuration, formatSpan, pctRound } from '../lib/format';
 import { isMessaging, longestWaitSec, queueSlaTone, waitTone, type AttentionItem, type AttentionKind } from '../lib/derive';
 import type { LiveAgent, LiveQueue } from '../store/live';
 import { StatusText } from './common';
@@ -89,7 +89,7 @@ export function QueueTable({ queues, now, large }: { queues: LiveQueue[]; now: n
               </Td>
               <Td className={cell}>
                 <span className="inline-flex items-baseline gap-1 whitespace-nowrap tabular">
-                  <StatusText tone={queueSlaTone(q)}>{Math.round(q.slaPct * 100)}%</StatusText>
+                  {Number.isFinite(q.slaPct) ? <StatusText tone={queueSlaTone(q)}>{pctRound(q.slaPct)}</StatusText> : <span className="text-faint" title="No answered or abandoned items yet today">—</span>}
                   <span className={cn('text-faint', large ? 'text-sm' : 'text-xs')}>/ {Math.round(q.slaTarget * 100)}%</span>
                 </span>
               </Td>
@@ -100,9 +100,9 @@ export function QueueTable({ queues, now, large }: { queues: LiveQueue[]; now: n
               <Td className={cn(cell, 'text-right tabular')}>
                 <span className="inline-flex items-center justify-end gap-2">
                   <span className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-surface-3 2xl:inline-block" aria-hidden>
-                    <span className="block h-full rounded-full bg-ai" style={{ width: `${q.aiContainment * 100}%` }} />
+                    <span className="block h-full rounded-full bg-ai" style={{ width: `${(q.aiContainment || 0) * 100}%` }} />
                   </span>
-                  {Math.round(q.aiContainment * 100)}%
+                  {pctRound(q.aiContainment)}
                 </span>
               </Td>
               {!large && (
@@ -202,6 +202,17 @@ export function AttentionList({ items, limit = 7, large }: { items: AttentionIte
 
 /* ---------------------------------------------------------- intraday chart */
 export function IntradayChart({ orgIds, className }: { orgIds: readonly string[]; className?: string }) {
+  if (LIVE)
+    return (
+      <Card className={className}>
+        <CardHeader title="Today by half hour" description="Offered vs handled, and resolved by AI" />
+        <p className="px-4 pb-6 text-sm text-muted">Not available in this deployment yet: the platform reports daily totals, not half-hour intervals. See Reports for today’s figures.</p>
+      </Card>
+    );
+  return <IntradayLines orgIds={orgIds} className={className} />;
+}
+
+function IntradayLines({ orgIds, className }: { orgIds: readonly string[]; className?: string }) {
   const data = useMemo(() => intraday(orgIds), [orgIds]);
   const series = [
     { key: 'offered', label: 'Offered', color: 'var(--series-1)', values: data.offered },

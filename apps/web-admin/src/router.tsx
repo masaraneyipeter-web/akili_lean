@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { createHashHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { AppShell } from './layout/AppShell';
-import { NotFound } from './routes/not-found';
+import { LIVE } from './lib/live';
+import { NotAvailable, NotFound } from './routes/not-found';
 import { OverviewPage } from './routes/overview';
 import { ReadinessPage } from './routes/readiness';
 import { OrganisationsPage } from './routes/organisations';
@@ -31,9 +32,12 @@ const rootRoute = createRootRoute({ component: AppShell, notFoundComponent: NotF
 
 const r = (path: string, component: () => ReactNode) => createRoute({ getParentRoute: () => rootRoute, path, component });
 
+/** In live mode, screens with no backend yet say so instead of showing sample data. */
+const na = (title: string, component: () => ReactNode) => (LIVE ? () => <NotAvailable title={title} /> : component);
+
 const routeTree = rootRoute.addChildren([
   r('/', OverviewPage),
-  r('/readiness', ReadinessPage),
+  r('/readiness', na('Environment check', ReadinessPage)),
   r('/organisations', OrganisationsPage),
   r('/users', UsersPage),
   r('/roles', RolesPage),
@@ -47,23 +51,23 @@ const routeTree = rootRoute.addChildren([
   r('/channels/email', EmailPage),
   r('/sla', SlaListPage),
   r('/sla/$policyId', SlaEditorPage),
-  r('/statuses', StatusesPage),
+  r('/statuses', na('Statuses & lifecycles', StatusesPage)),
   r('/dispositions', DispositionsPage),
-  r('/fields', FieldsPage),
+  r('/fields', na('Tags & custom fields', FieldsPage)),
   r('/ai/agents', AiAgentsPage),
   r('/ai/agents/$agentId', AiAgentEditorPage),
-  r('/ai/tools', ToolsPage),
-  r('/ai/handover', HandoverPage),
-  r('/ai/guardrails', GuardrailsPage),
-  r('/ai/languages', LanguagesPage),
-  r('/ai/evaluations', EvaluationsPage),
+  r('/ai/tools', na('AI tools', ToolsPage)),
+  r('/ai/handover', na('Handover policy', HandoverPage)),
+  r('/ai/guardrails', na('Guardrails', GuardrailsPage)),
+  r('/ai/languages', na('Languages', LanguagesPage)),
+  r('/ai/evaluations', na('Evaluations', EvaluationsPage)),
   r('/knowledge', KnowledgePage),
   r('/knowledge/$articleId', ArticleEditorPage),
-  r('/workflows', WorkflowsPage),
-  r('/workflows/$workflowId', WorkflowEditorPage),
+  r('/workflows', na('Workflows', WorkflowsPage)),
+  r('/workflows/$workflowId', na('Workflows', WorkflowEditorPage)),
   r('/audit', AuditPage),
   r('/ledger', LedgerPage),
-  r('/features', FeaturesPage),
+  r('/features', na('Features & entitlements', FeaturesPage)),
 ]);
 
 export const router = createRouter({ routeTree, history: createHashHistory(), defaultPreload: 'intent', scrollRestoration: true });

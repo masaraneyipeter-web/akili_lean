@@ -1,3 +1,4 @@
+import { LIVE, useAccountSecurity } from '@akili/client';
 import { approvalItems, escalations, organizations, tenant } from '@akili/testing';
 import {
   Avatar,
@@ -26,7 +27,9 @@ import {
   ClipboardCheck,
   Gauge,
   ListOrdered,
+  LogOut,
   MessagesSquare,
+  ShieldCheck,
   Siren,
   Star,
   Users,
@@ -65,9 +68,11 @@ function OrgFilterMenu() {
             <span className="size-2.5 shrink-0 rounded-sm" style={{ background: o.color }} aria-hidden />
             <span className="flex min-w-0 flex-col">
               <span>{o.name}</span>
-              <span className="text-[11px] text-muted">
-                {o.vertical} · {o.country}
-              </span>
+              {o.vertical && (
+                <span className="text-[11px] text-muted">
+                  {o.vertical} · {o.country}
+                </span>
+              )}
             </span>
             {org === o.id && <Check className="ml-auto !text-primary" aria-label="Selected" />}
           </MenuItem>
@@ -82,22 +87,60 @@ function TopBar() {
     <>
       <div className="mr-auto flex min-w-0 items-center gap-2">
         <span className="text-sm font-semibold text-fg">{tenant.name}</span>
-        <Badge tone="outline">{tenant.kind}</Badge>
+        {tenant.kind && <Badge tone="outline">{tenant.kind}</Badge>}
         <span className="text-faint" aria-hidden>
           /
         </span>
         <OrgFilterMenu />
       </div>
       <LiveIndicator />
-      <DemoTag className="ml-2" />
+      {!LIVE && <DemoTag className="ml-2" />}
       <ThemeToggle />
-      <div className="ml-1 flex items-center gap-2 border-l border-border pl-3">
-        <Avatar initials={SUPERVISOR.initials} color="var(--series-7)" size="sm" />
-        <div className="hidden leading-tight lg:block">
-          <div className="text-xs font-semibold text-fg">{SUPERVISOR.name}</div>
-          <div className="text-[11px] text-muted">{SUPERVISOR.role}</div>
+      {LIVE ? (
+        <AccountMenu />
+      ) : (
+        <div className="ml-1 flex items-center gap-2 border-l border-border pl-3">
+          <Avatar initials={SUPERVISOR.initials} color="var(--series-7)" size="sm" />
+          <div className="hidden leading-tight lg:block">
+            <div className="text-xs font-semibold text-fg">{SUPERVISOR.name}</div>
+            <div className="text-[11px] text-muted">{SUPERVISOR.role}</div>
+          </div>
         </div>
-      </div>
+      )}
+    </>
+  );
+}
+
+/** Live mode: the signed-in supervisor's account menu (two-factor sign-in, sign out). */
+function AccountMenu() {
+  const account = useAccountSecurity();
+  const mfaOn = account.mfaEnabled !== false;
+  return (
+    <>
+      <Menu>
+        <MenuTrigger asChild>
+          <button type="button" className="ml-1 flex items-center gap-2 rounded-md border-l border-border pl-3 pr-1 text-left hover:bg-surface-2" aria-label={`Account: ${SUPERVISOR.name}`}>
+            <Avatar initials={SUPERVISOR.initials} color="var(--series-7)" size="sm" />
+            <span className="hidden leading-tight lg:block">
+              <span className="block text-xs font-semibold text-fg">{SUPERVISOR.name}</span>
+              <span className="block text-[11px] text-muted">{SUPERVISOR.role}</span>
+            </span>
+            <ChevronDown className="size-3.5 text-muted" aria-hidden />
+          </button>
+        </MenuTrigger>
+        <MenuContent align="end" className="w-64">
+          <MenuLabel>{SUPERVISOR.name}</MenuLabel>
+          <MenuItem onSelect={account.openTwoFactor} disabled={mfaOn}>
+            <ShieldCheck className="size-4" />
+            <span>{mfaOn ? 'Two-factor sign-in is on' : 'Turn on two-factor sign-in'}</span>
+          </MenuItem>
+          <MenuItem onSelect={() => void account.signOut()}>
+            <LogOut className="size-4" />
+            <span>Sign out</span>
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+      {account.dialog}
     </>
   );
 }
@@ -145,10 +188,17 @@ export function Shell() {
         nav={nav}
         topRight={<TopBar />}
         footer={
-          <div className="text-[11px] leading-relaxed text-muted">
-            <div className="font-medium text-fg">Fintech &amp; Retail · Team A</div>
-            <div>Shift 07:00–16:00 · {tenant.cell}</div>
-          </div>
+          LIVE ? (
+            <div className="text-[11px] leading-relaxed text-muted">
+              <div className="font-medium text-fg">{tenant.name}</div>
+              <div>{organizations.length} organisation{organizations.length === 1 ? '' : 's'} in scope</div>
+            </div>
+          ) : (
+            <div className="text-[11px] leading-relaxed text-muted">
+              <div className="font-medium text-fg">Fintech &amp; Retail · Team A</div>
+              <div>Shift 07:00–16:00 · {tenant.cell}</div>
+            </div>
+          )
         }
         renderLink={(item, className, activeClassName, children) =>
           item.to.startsWith('v1:') ? (

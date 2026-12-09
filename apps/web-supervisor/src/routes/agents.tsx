@@ -1,3 +1,4 @@
+import { LIVE } from '@akili/client';
 import { agents as fixtureAgents } from '@akili/testing';
 import {
   AgentStateBadge,
@@ -33,6 +34,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { MessageAgentDialog, SetStateDialog } from '../components/agent-dialogs';
 import { PageSkeleton } from '../components/common';
 import { degradationMeta } from '../lib/constants';
+import { NA, pctRound } from '../lib/format';
 import { useScoped } from '../lib/hooks';
 import { useSeed } from '../lib/query';
 import type { LiveAgent } from '../store/live';
@@ -45,6 +47,7 @@ const stateGroup = (a: LiveAgent): Exclude<StateFilter, 'all'> =>
 const adherenceOf = (a: LiveAgent) => (a.adherence === 0.94 ? 0.83 + ((a.name.length * 7 + a.id.length) % 14) / 100 : a.adherence);
 
 export function SentimentValue({ v }: { v: number }) {
+  if (!Number.isFinite(v)) return null; // live mode: sentiment is not scored yet
   const Icon = v <= -0.15 ? TrendingDown : v >= 0.2 ? TrendingUp : Minus;
   const cls = v <= -0.4 ? 'text-critical' : v <= -0.15 ? 'text-serious' : v >= 0.2 ? 'text-good' : 'text-muted';
   return (
@@ -85,7 +88,7 @@ export function AgentsPage() {
   const [stateFor, setStateFor] = useState<LiveAgent | null>(null);
   const [messageFor, setMessageFor] = useState<LiveAgent | null>(null);
 
-  const teams = useMemo(() => [...new Set(fixtureAgents.map((a) => a.team))], []);
+  const teams = useMemo(() => [...new Set((LIVE ? agents : fixtureAgents).map((a) => a.team))].sort(), [agents]);
   const counts = useMemo(() => {
     const c = { all: agents.length, available: 0, busy: 0, away: 0, offline: 0 };
     agents.forEach((a) => c[stateGroup(a)]++);
@@ -106,7 +109,7 @@ export function AgentsPage() {
 
   return (
     <div className="p-6">
-      <PageHeader title="Agents" description="Real-time agent monitor · state, live work, occupancy against the 78% target and connection quality" />
+      <PageHeader title="Agents" description={LIVE ? 'Real-time agent monitor · state, live work and occupancy against the 78% target' : 'Real-time agent monitor · state, live work, occupancy against the 78% target and connection quality'} />
       {seed.isPending ? (
         <PageSkeleton tiles={4} />
       ) : (
@@ -119,7 +122,8 @@ export function AgentsPage() {
                   {alarm.length} agent{alarm.length > 1 ? 's' : ''} at or above the 85% occupancy alarm
                 </div>
                 <div className="mt-0.5 text-fg">
-                  {alarm.map((a) => `${a.name} (${Math.round(a.occupancy * 100)}%)`).join(' · ')}. Sustained for 60 minutes, non-urgent digital offers to them pause automatically. This alarm can’t be turned off.
+                  {alarm.map((a) => `${a.name} (${Math.round(a.occupancy * 100)}%)`).join(' · ')}.{' '}
+                  {LIVE ? 'Capacity in use right now. This alarm can’t be turned off.' : 'Sustained for 60 minutes, non-urgent digital offers to them pause automatically. This alarm can’t be turned off.'}
                 </div>
               </div>
             </div>
@@ -225,10 +229,19 @@ export function AgentsPage() {
                       <Td className="py-2 text-right tabular">{a.handledToday ? formatDuration(a.ahtSec * 1000) : <span className="text-faint">—</span>}</Td>
                       <Td className={cn('py-2 text-right tabular', adh < 0.85 ? 'text-warn' : 'text-fg')}>
                         {a.state === 'offline' ? null : adh < 0.85 && <TriangleAlert className="mr-1 inline size-3 align-[-1px]" aria-label="Below 85% adherence" />}
-                        {a.state === 'offline' ? <span className="text-faint">—</span> : `${Math.round(adh * 100)}%`}
+                        {a.state === 'offline' || !Number.isFinite(adh) ? <span className="text-faint" title={LIVE ? 'Schedules are not tracked yet' : undefined}>{NA}</span> : pctRound(adh)}
                       </Td>
                       <Td className="py-2">
-                        {a.state === 'offline' ? <span className="text-xs text-faint">Not connected</span> : <Connection rtt={a.rttMs} level={a.degradation} />}
+                        {LIVE ? (
+                          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs">
+                            {a.online ? <Wifi className="size-3.5 text-muted" aria-hidden /> : <WifiOff className="size-3.5 text-faint" aria-hidden />}
+                            <span className={a.online ? 'text-fg' : 'text-faint'}>{a.online ? 'Desktop connected' : 'Not connected'}</span>
+                          </span>
+                        ) : a.state === 'offline' ? (
+                          <span className="text-xs text-faint">Not connected</span>
+                        ) : (
+                          <Connection rtt={a.rttMs} level={a.degradation} />
+                        )}
                       </Td>
                       <Td className="py-2">
                         <Menu modal={false}>
@@ -258,9 +271,10 @@ export function AgentsPage() {
                               <UserCog />
                               Set state…
                             </MenuItem>
-                            <MenuItem onSelect={() => setMessageFor(a)} disabled={a.state === 'offline'}>
+                            <MenuItem onSelect={() => setMessageFor(a)} disabled={LIVE || a.state === 'offline'} title={LIVE ? 'Not available in this deployment yet' : undefined}>
                               <MessageSquare />
                               Message agent…
+                              {LIVE && <span className="ml-auto text-[11px] text-faint">Not available yet</span>}
                             </MenuItem>
                           </MenuContent>
                         </Menu>
@@ -279,8 +293,9 @@ export function AgentsPage() {
             </Table>
           </Card>
           <p className="text-xs text-faint">
-            Occupancy = handling time ÷ time in available, on-interaction and wrap-up, rolling 30 minutes. Breaks and training are shrinkage, not idle time. Connection levels L0–L5 are
-            reported by each agent’s desktop.
+            {LIVE
+              ? 'Occupancy here = concurrency units in use ÷ the agent’s capacity, right now. Adherence and connection quality are not measured in this deployment yet.'
+              : 'Occupancy = handling time ÷ time in available, on-interaction and wrap-up, rolling 30 minutes. Breaks and training are shrinkage, not idle time. Connection levels L0–L5 are reported by each agent’s desktop.'}
           </p>
         </div>
       )}

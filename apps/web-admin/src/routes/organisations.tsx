@@ -6,6 +6,7 @@ import { KV, LockNote } from '../components/bits';
 import { Page } from '../components/page';
 import { SectionDiff, VersionStatus } from '../components/versioning';
 import { diffEntities, stripMeta } from '../lib/diff';
+import { LIVE, newId } from '../lib/live';
 import { useAdmin, useScope } from '../store';
 
 const TZ = ['Africa/Lagos', 'Africa/Nairobi', 'Africa/Johannesburg', 'Africa/Accra', 'Africa/Cairo', 'Africa/Kigali', 'Africa/Casablanca'];
@@ -206,7 +207,7 @@ function AddOrg({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boole
               create(
                 'orgs',
                 {
-                  id: `org_${short.toLowerCase()}${Date.now().toString(36).slice(-3)}`, name: name.trim(), short, vertical: 'Not set', color: '#257de0', status: 'onboarding', countries: country, jurisdiction: country === 'Ghana' ? 'GH — DPA 2012' : country, regulator: '—', cell: 'eu-1',
+                  id: LIVE ? newId('org') : `org_${short.toLowerCase()}${Date.now().toString(36).slice(-3)}`, name: name.trim(), short, vertical: 'Not set', color: '#257de0', status: 'onboarding', countries: country, jurisdiction: country === 'Ghana' ? 'GH — DPA 2012' : country, regulator: '—', cell: 'eu-1',
                   residencyNote: 'Cross-border transfer basis to be recorded.', timezone: country === 'Kenya' ? 'Africa/Nairobi' : country === 'South Africa' ? 'Africa/Johannesburg' : country === 'Nigeria' ? 'Africa/Lagos' : 'Africa/Accra', defaultLanguage: 'en-GH', supportDomain: '', businessUnits: [],
                 },
                 true,

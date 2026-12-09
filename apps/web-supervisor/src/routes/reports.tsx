@@ -8,13 +8,10 @@ import {
   ChartFrame,
   cn,
   ColumnChart,
-  formatDuration,
-  formatSpan,
   Legend,
   LineChart,
   num,
   PageHeader,
-  pct,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -26,12 +23,14 @@ import {
   TierPill,
   tierLabel,
   toast,
+  Tooltip,
   Tr,
 } from '@akili/ui';
-import { clock24 } from '../lib/format';
+import { LIVE } from '@akili/client';
+import { clock24, formatDuration, formatSpan, pct, secs } from '../lib/format';
 import { BookOpenText, CheckCircle2, Download, Minus, ShieldCheck, TrendingDown, TrendingUp } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
-import { MetricDefinitionBody, MetricInfo, PageSkeleton } from '../components/common';
+import { MetricDefinitionBody, MetricInfo, NotAvailableNote, PageSkeleton } from '../components/common';
 import { useSeed } from '../lib/query';
 import { buildReport, type RangeKey, type Report } from '../lib/report';
 import { orgLabel, useOrgFilter, useOrgIds } from '../store/org';
@@ -39,6 +38,7 @@ import { orgLabel, useOrgFilter, useOrgIds } from '../store/org';
 /* ------------------------------------------------------------- helpers */
 type Delta = { text: string; good?: boolean; dir: 'up' | 'down' | 'flat' };
 const ptsDelta = (cur: number, prev: number, higherIsBetter = true): Delta => {
+  if (!Number.isFinite(cur) || !Number.isFinite(prev)) return { text: '—', dir: 'flat' };
   const d = (cur - prev) * 100;
   if (Math.abs(d) < 0.05) return { text: '±0.0 pts', dir: 'flat' };
   return { text: `${d > 0 ? '+' : '−'}${Math.abs(d).toFixed(1)} pts`, dir: d > 0 ? 'up' : 'down', good: d > 0 === higherIsBetter };
@@ -50,6 +50,7 @@ const relDelta = (cur: number, prev: number, higherIsBetter?: boolean): Delta =>
   return { text: `${d > 0 ? '+' : '−'}${Math.abs(d * 100).toFixed(1)}%`, dir: d > 0 ? 'up' : 'down', good: higherIsBetter === undefined ? undefined : d > 0 === higherIsBetter };
 };
 const secDelta = (cur: number, prev: number): Delta => {
+  if (!Number.isFinite(cur) || !Number.isFinite(prev)) return { text: '—', dir: 'flat' };
   const d = Math.round(cur - prev);
   if (!d) return { text: '±0s', dir: 'flat' };
   return { text: `${d > 0 ? '+' : '−'}${Math.abs(d)}s`, dir: d > 0 ? 'up' : 'down', good: d < 0 };
@@ -67,7 +68,7 @@ function ReportTile({ label, value, metric, delta, hint, compare }: { label: str
       {delta && (
         <div className="mt-0.5 flex items-center gap-1 text-xs">
           <span className={cn('inline-flex items-center gap-0.5 font-medium', delta.good === undefined ? 'text-muted' : delta.good ? 'text-good' : 'text-critical')}>
-            <Icon className="size-3" aria-hidden />
+            {delta.text !== '—' && <Icon className="size-3" aria-hidden />}
             {delta.text}
             {delta.good !== undefined && <span className="sr-only">{delta.good ? ' (better)' : ' (worse)'}</span>}
           </span>
@@ -148,13 +149,23 @@ function DefinitionsButton() {
 /* ---------------------------------------------------------------- sections */
 function VolumeSection({ r }: { r: Report }) {
   const { m, pm, series, compareLabel: cmp } = r;
+  // Days with nothing answered or abandoned have no service level (live mode: NaN); they are not drawn as 0%.
+  const slKeep = series.sl.map((v) => Number.isFinite(v));
+  const slPoints = { labels: series.labels.filter((_, i) => slKeep[i]), values: series.sl.filter((_, i) => slKeep[i]) };
   const volSeries = [
     { key: 'offered', label: 'Offered', color: 'var(--series-1)', values: series.offered },
     { key: 'handled', label: 'Handled', color: 'var(--series-3)', values: series.handled },
     { key: 'ai', label: 'Resolved by AI', color: 'var(--series-7)', values: series.ai },
   ];
   return (
-    <Section title="Volume, handling and service" description={`Offered ${num(m.offered)} = handled ${num(m.handled)} + abandoned ${num(m.abandoned)} + short abandons ${num(m.shortAbandons)} — the interval identity holds exactly`}>
+    <Section
+      title="Volume, handling and service"
+      description={
+        LIVE
+          ? `Offered ${num(m.offered)} · handled ${num(m.handled)} · abandoned in queue ${num(m.abandoned)} · UTC days`
+          : `Offered ${num(m.offered)} = handled ${num(m.handled)} + abandoned ${num(m.abandoned)} + short abandons ${num(m.shortAbandons)} — the interval identity holds exactly`
+      }
+    >
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <ReportTile label="Contacts offered" metric="contacts_offered" value={num(m.offered)} delta={relDelta(m.offered, pm.offered)} compare={cmp} />
         <ReportTile label="Contacts handled" metric="contacts_handled" value={num(m.handled)} delta={relDelta(m.handled, pm.handled)} compare={cmp} />
@@ -171,16 +182,16 @@ function VolumeSection({ r }: { r: Report }) {
         <ReportTile
           label="First response · messaging"
           metric="first_response_time"
-          value={`${Math.round(r.messaging.frt)}s`}
+          value={secs(r.messaging.frt)}
           compare={cmp}
           hint={`Email ${formatSpan(r.email.frt * 1000)} (business hours)`}
         />
-        <ReportTile label="First-contact resolution" metric="fcr" value={pct(m.fcr, 1)} delta={ptsDelta(m.fcr, pm.fcr)} compare={cmp} hint="No repeat on same intent within 7 days" />
-        <ReportTile label="CSAT" metric="csat" value={pct(m.csat)} delta={ptsDelta(m.csat, pm.csat)} compare={cmp} hint={`${num(m.responses)} responses · ${pct(m.responseRate)} response rate`} />
+        <ReportTile label="First-contact resolution" metric="fcr" value={pct(m.fcr, 1)} delta={ptsDelta(m.fcr, pm.fcr)} compare={cmp} hint={LIVE ? 'Repeat contacts are not tracked yet' : 'No repeat on same intent within 7 days'} />
+        <ReportTile label="CSAT" metric="csat" value={pct(m.csat)} delta={ptsDelta(m.csat, pm.csat)} compare={cmp} hint={LIVE ? 'Surveys are not collected yet' : `${num(m.responses)} responses · ${pct(m.responseRate)} response rate`} />
       </div>
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <ChartFrame
-          title={r.range === 'yesterday' ? 'Volume by hour' : 'Volume by day'}
+          title={r.seriesByDay ? 'Volume by day' : 'Volume by hour'}
           subtitle="Offered, handled and resolved by AI"
           legend={<Legend series={volSeries} />}
           table={{ columns: ['Period', 'Offered', 'Handled', 'Resolved by AI'], rows: series.labels.map((l, i) => [l, series.offered[i], series.handled[i], series.ai[i]]) }}
@@ -188,19 +199,23 @@ function VolumeSection({ r }: { r: Report }) {
           <LineChart labels={series.labels} series={volSeries} height={200} />
         </ChartFrame>
         <ChartFrame
-          title={r.range === 'yesterday' ? 'Service level by hour' : 'Service level by day'}
+          title={r.seriesByDay ? 'Service level by day' : 'Service level by hour'}
           subtitle="Answered within threshold · short abandons excluded (service_level v3)"
           legend={<Legend series={[{ label: 'Service level', color: 'var(--series-1)' }, { label: 'Target 80%', color: 'var(--text-faint)', dashed: true }]} />}
           table={{ columns: ['Period', 'Service level'], rows: series.labels.map((l, i) => [l, pct(series.sl[i], 1)]) }}
         >
+          {slPoints.labels.length ? (
           <LineChart
-            labels={series.labels}
-            series={[{ key: 'sl', label: 'Service level', color: 'var(--series-1)', values: series.sl }]}
+            labels={slPoints.labels}
+            series={[{ key: 'sl', label: 'Service level', color: 'var(--series-1)', values: slPoints.values }]}
             height={200}
             yMax={1}
             format={(v) => `${Math.round(v * 100)}%`}
             target={{ value: 0.8, label: 'Target 80%' }}
           />
+          ) : (
+            <p className="py-10 text-center text-sm text-muted">No answered or abandoned queue items in this period.</p>
+          )}
         </ChartFrame>
       </div>
     </Section>
@@ -315,7 +330,7 @@ function BreakdownSection({ r }: { r: Report }) {
                     <Td className="text-right tabular">{channel === 'email' ? '—' : pct(m.abandonRate, 1)}</Td>
                     <Td className="text-right tabular">{pct(m.sl, 1)}</Td>
                     <Td className="text-right tabular">{formatDuration(m.aht * 1000)}</Td>
-                    <Td className="text-right tabular">{channel === 'email' ? formatSpan(m.frt * 1000) : `${Math.round(m.frt)}s`}</Td>
+                    <Td className="text-right tabular">{channel === 'email' ? formatSpan(m.frt * 1000) : secs(m.frt)}</Td>
                     <Td className="text-right tabular">{pct(m.containment, 1)}</Td>
                     <Td className="text-right tabular">{pct(m.csat)}</Td>
                   </Tr>
@@ -449,7 +464,7 @@ function DataQualitySection({ r }: { r: Report }) {
 
 /* -------------------------------------------------------------------- page */
 export function ReportsPage() {
-  const [range, setRange] = useState<RangeKey>('yesterday');
+  const [range, setRange] = useState<RangeKey>(LIVE ? 'today' : 'yesterday');
   const seed = useSeed('reports', factRows.length);
   const orgIds = useOrgIds();
   const org = useOrgFilter((s) => s.org);
@@ -459,8 +474,8 @@ export function ReportsPage() {
     <div className="p-6">
       <PageHeader
         eyebrow="Operations dashboard"
-        title={range === 'yesterday' ? 'What happened yesterday' : range === '7d' ? 'Last 7 days' : 'Last 30 days'}
-        description={`${orgLabel(org)} · ${r.period.label} · business days in Africa/Nairobi time`}
+        title={range === 'today' ? 'Today so far' : range === 'yesterday' ? 'What happened yesterday' : range === '7d' ? 'Last 7 days' : 'Last 30 days'}
+        description={`${orgLabel(org)} · ${r.period.label} · ${LIVE ? 'UTC days' : 'business days in Africa/Nairobi time'}`}
         actions={
           <>
             <Segmented
@@ -468,31 +483,52 @@ export function ReportsPage() {
               value={range}
               onChange={setRange}
               options={[
+                ...(LIVE ? [{ value: 'today' as const, label: 'Today' }] : []),
                 { value: 'yesterday', label: 'Yesterday' },
                 { value: '7d', label: 'Last 7 days' },
                 { value: '30d', label: 'Last 30 days' },
               ]}
             />
             <DefinitionsButton />
-            <Button
-              onClick={() =>
-                toast('Export prepared', {
-                  tone: 'good',
-                  body: 'CSV with manifest: metric keys and versions, filters, timezone, completeness. Signed link valid for 24 h.',
-                })
-              }
-            >
-              <Download aria-hidden />
-              Export
-            </Button>
+            {LIVE ? (
+              <Tooltip content="Not available in this deployment yet">
+                <span tabIndex={0} className="inline-flex rounded-md">
+                  <Button disabled>
+                    <Download aria-hidden />
+                    Export
+                  </Button>
+                </span>
+              </Tooltip>
+            ) : (
+              <Button
+                onClick={() =>
+                  toast('Export prepared', {
+                    tone: 'good',
+                    body: 'CSV with manifest: metric keys and versions, filters, timezone, completeness. Signed link valid for 24 h.',
+                  })
+                }
+              >
+                <Download aria-hidden />
+                Export
+              </Button>
+            )}
           </>
         }
       />
       <div className="mb-5 flex flex-wrap items-center gap-3 text-xs text-muted">
-        <ReconciledBadge />
-        <span>Complete through 23:59 on {new Date(r.period.to).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>
-        <span aria-hidden>·</span>
-        <span>Metric versions pinned for this view</span>
+        {LIVE ? (
+          <>
+            <span className="rounded-md border border-border px-2.5 py-1 font-medium">Not reconciled · reconciliation is not available in this deployment yet</span>
+            <span>{r.period.to >= Date.now() - 86400_000 ? 'Includes today up to now' : 'Complete UTC days'} · computed from operational records on request</span>
+          </>
+        ) : (
+          <>
+            <ReconciledBadge />
+            <span>Complete through 23:59 on {new Date(r.period.to).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>
+            <span aria-hidden>·</span>
+            <span>Metric versions pinned for this view</span>
+          </>
+        )}
       </div>
       {seed.isPending ? (
         <PageSkeleton tiles={4} />
@@ -501,8 +537,17 @@ export function ReportsPage() {
           <VolumeSection r={r} />
           <AiSection r={r} />
           <BreakdownSection r={r} />
-          <TicketSection r={r} />
-          <DataQualitySection r={r} />
+          {LIVE ? (
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+              <NotAvailableNote title="Tickets">Ticket volumes, backlog and ticket SLA figures are not part of the daily facts yet.</NotAvailableNote>
+              <NotAvailableNote title="Data quality">Figures are not reconciled against their sources; treat them as provisional.</NotAvailableNote>
+            </div>
+          ) : (
+            <>
+              <TicketSection r={r} />
+              <DataQualitySection r={r} />
+            </>
+          )}
         </div>
       )}
     </div>

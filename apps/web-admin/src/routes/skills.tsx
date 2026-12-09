@@ -7,6 +7,7 @@ import { LockNote } from '../components/bits';
 import { Page } from '../components/page';
 import { SectionDiff, VersionCell } from '../components/versioning';
 import { diffEntities, stripMeta } from '../lib/diff';
+import { newId } from '../lib/live';
 import { useAdmin } from '../store';
 
 const CAT: Record<Skill['category'], { label: string; tone: 'info' | 'ai' | 'serious' | 'neutral' }> = {
@@ -165,7 +166,7 @@ function SkillDialog({ skill, onClose }: { skill: Skill | null; onClose: () => v
                 const v = publish('skills', skill.id, { ...skill, name, category, description });
                 toast(`${name} published · v${v}`, { body: 'Live in seconds · no deployment', tone: 'good' });
               } else {
-                create('skills', { id: `sk_${Date.now().toString(36)}`, name: name.trim(), category, description, agents: 0, distribution: [0, 0, 0, 0, 0] }, true);
+                create('skills', { id: newId('sk'), name: name.trim(), category, description, agents: 0, distribution: [0, 0, 0, 0, 0] }, true);
                 toast(`Skill “${name.trim()}” added`, { body: 'Published v1. Assign it to agents to make it routable.', tone: 'good' });
               }
               onClose();

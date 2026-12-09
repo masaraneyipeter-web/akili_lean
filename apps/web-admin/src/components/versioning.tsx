@@ -1,8 +1,9 @@
 import type { FieldChange, VersionEntry, VersionMeta } from '@akili/testing';
 import { Badge, Button, Dialog, DialogContent, DialogFooter, Input, Label, cn, timeAgo, dateTime, toast } from '@akili/ui';
-import { CheckCircle2, CircleDot, GitCommitVertical, History, Loader2, RotateCcw, Rocket, Save, Undo2, Zap } from 'lucide-react';
+import { Archive, CheckCircle2, CircleDot, GitCommitVertical, History, Loader2, RotateCcw, Rocket, Save, Undo2, Zap } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { diffEntities, stripMeta } from '../lib/diff';
+import { LIVE, isStoredOnly, liveWrites } from '../lib/live';
 import { useAdmin, type EntityOf, type Kind } from '../store';
 
 /* ------------------------------------------------------------------ hook */
@@ -138,7 +139,8 @@ export function VersionBar<K extends Kind>({
             disabled={!dirty}
             onClick={() => {
               const v = saveDraft(kind, id, form);
-              toast(`Draft v${v} saved`, { body: 'Not live yet — publish when ready. Audited.', tone: 'info' });
+              if (!LIVE) toast(`Draft v${v} saved`, { body: 'Not live yet — publish when ready. Audited.', tone: 'info' });
+              else void liveWrites.settled().then((ok) => ok && toast(`Draft v${v} saved`, { body: 'Not live yet — publish when ready. Audited.', tone: 'info' }));
             }}
           >
             <Save />
@@ -150,6 +152,12 @@ export function VersionBar<K extends Kind>({
           </Button>
         </div>
       </div>
+      {isStoredOnly(kind) && (
+        <p className="mt-2 flex items-center gap-1.5 text-xs text-muted">
+          <Archive className="size-3.5 shrink-0" aria-hidden />
+          Saved and versioned, but this deployment does not act on this setting yet.
+        </p>
+      )}
       <PublishDialog
         open={publishOpen}
         onOpenChange={setPublishOpen}
@@ -193,7 +201,17 @@ export function PublishDialog<K extends Kind>({
   const changes = useMemo(() => (open ? diffEntities(baseline(kind, id), stripMeta(form)) : []), [open, baseline, kind, id, form]);
   return (
     <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
-      <DialogContent title={`Publish version ${version}`} description="Takes effect in seconds across cell eu-1. No deployment, no engineering involvement. Recorded in the audit log." className="w-[560px]">
+      <DialogContent
+        title={`Publish version ${version}`}
+        description={
+          LIVE
+            ? isStoredOnly(kind)
+              ? 'Stored as the live version and recorded in the audit log. This deployment does not act on this setting yet.'
+              : 'Takes effect as soon as it is saved. No deployment. Recorded in the audit log.'
+            : 'Takes effect in seconds across cell eu-1. No deployment, no engineering involvement. Recorded in the audit log.'
+        }
+        className="w-[560px]"
+      >
         <SectionDiff changes={changes} />
         <div className="mt-4">
           <Label htmlFor="pub-note">Change note (shown in version history and audit log)</Label>
@@ -208,6 +226,20 @@ export function PublishDialog<K extends Kind>({
             disabled={busy}
             onClick={() => {
               setBusy(true);
+              if (LIVE) {
+                const t0 = performance.now();
+                const v = publish(kind, id, form, note.trim() || undefined);
+                void liveWrites.settled().then((ok) => {
+                  setBusy(false);
+                  onOpenChange(false);
+                  if (!ok) return;
+                  setNote('');
+                  const ms = Math.round(performance.now() - t0);
+                  toast(`Published v${v} · live in ${(ms / 1000).toFixed(1)} s`, { body: 'No deployment. Change recorded in the audit log.', tone: 'good', ms: 5000 });
+                  onDone?.(v, ms);
+                });
+                return;
+              }
               const ms = 600 + Math.round(Math.random() * 900);
               setTimeout(() => {
                 const v = publish(kind, id, form, note.trim() || undefined);

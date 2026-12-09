@@ -57,7 +57,7 @@ export function SlaListPage() {
                   <Td className="text-[13px] tabular text-fg">{fmtMinutes(t('urgent').firstResponseMin)}</Td>
                   <Td className="text-[13px] tabular text-fg">{fmtMinutes(t('normal').resolutionMin)}</Td>
                   <Td className="text-xs text-muted">{p.pauseOn.map((s) => ticketStatusMeta[s].label).join(', ') || 'Never'}</Td>
-                  <Td className={cn('text-right text-[13px] font-medium tabular', p.attainment30d >= 0.9 ? 'text-good' : p.attainment30d >= 0.85 ? 'text-warn' : 'text-critical')}>{Math.round(p.attainment30d * 100)}%</Td>
+                  <Td className={cn('text-right text-[13px] font-medium tabular', p.attainment30d < 0 ? 'text-faint' : p.attainment30d >= 0.9 ? 'text-good' : p.attainment30d >= 0.85 ? 'text-warn' : 'text-critical')}>{p.attainment30d < 0 ? '—' : `${Math.round(p.attainment30d * 100)}%`}</Td>
                   <Td>
                     <VersionCell meta={p.meta} />
                   </Td>
@@ -290,8 +290,8 @@ export function SlaEditorPage() {
             <CardBody>
               <dl className="divide-y divide-border">
                 <KV k="Queues bound">{queues.filter((q) => q.slaPolicyId === p.id).length}</KV>
-                <KV k="Active tickets">{p.activeTickets}</KV>
-                <KV k="Attainment, 30 days">{Math.round(p.attainment30d * 100)}%</KV>
+                <KV k="Active tickets">{p.activeTickets < 0 ? '—' : p.activeTickets}</KV>
+                <KV k="Attainment, 30 days">{p.attainment30d < 0 ? '—' : `${Math.round(p.attainment30d * 100)}%`}</KV>
               </dl>
               <p className="mt-2 flex items-start gap-1.5 text-[11px] text-faint">
                 <Lock className="mt-px size-3 shrink-0" aria-hidden />

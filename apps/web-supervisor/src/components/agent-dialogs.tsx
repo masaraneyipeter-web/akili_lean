@@ -1,3 +1,4 @@
+import { LIVE } from '@akili/client';
 import type { AgentState } from '@akili/testing';
 import { Button, cn, Dialog, DialogContent, DialogFooter, Field, Select, Textarea, toast } from '@akili/ui';
 import { Info, TriangleAlert } from 'lucide-react';
@@ -20,11 +21,12 @@ export function SetStateDialog({ agent, onClose }: { agent: LiveAgent | null; on
     if (!agent || !reason) return;
     const prev = { state: agent.state, since: agent.stateSince, reason: agent.stateReason };
     const res = setAgentState(agent.id, state as AgentState, note ? `${reason} — ${note}` : reason);
-    toast(res === 'deferred' ? `Coaching queued for ${agent.name}` : `${agent.name} set to ${state === 'coaching' ? 'Coaching' : 'Offline (forced)'}`, {
+    toast(res === 'deferred' ? `Coaching queued for ${agent.name}` : `${agent.name} set to ${state === 'coaching' ? 'Coaching' : LIVE ? 'Offline' : 'Offline (forced)'}`, {
       tone: 'good',
       body: res === 'deferred' ? `Applies when their ${active} active conversation${active === 1 ? '' : 's'} finish. Reason: ${reason}` : `Reason recorded: ${reason}`,
-      undo:
-        res === 'applied' && state === 'coaching'
+      undo: LIVE
+        ? undefined
+        : res === 'applied' && state === 'coaching'
           ? () => useLive.setState((s) => ({ agents: s.agents.map((a) => (a.id === agent.id ? { ...a, state: prev.state, stateSince: prev.since, stateReason: prev.reason } : a)) }))
           : res === 'deferred'
             ? () => useLive.setState((s) => ({ agents: s.agents.map((a) => (a.id === agent.id ? { ...a, pending: undefined } : a)) }))
@@ -58,8 +60,8 @@ export function SetStateDialog({ agent, onClose }: { agent: LiveAgent | null; on
               <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="New state">
                 {(
                   [
-                    ['coaching', 'Coaching', 'Not routable. Deferred until active work ends.'],
-                    ['offline_forced', 'Offline (forced)', 'Not routable. Active work returns to queue.'],
+                    ['coaching', 'Coaching', LIVE ? 'Not routable. Applies now.' : 'Not routable. Deferred until active work ends.'],
+                    ['offline_forced', 'Offline (forced)', LIVE ? 'Not routable. Applies now.' : 'Not routable. Active work returns to queue.'],
                   ] as const
                 ).map(([v, label, desc]) => (
                   <label
@@ -108,9 +110,11 @@ export function SetStateDialog({ agent, onClose }: { agent: LiveAgent | null; on
                 {state === 'offline_forced' ? <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden /> : <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />}
                 <span>
                   {agent.name.split(' ')[0]} has {active} active conversation{active === 1 ? '' : 's'}.{' '}
-                  {state === 'offline_forced'
-                    ? 'They will be returned to their queues with a priority boost, and customers will not be told to start again.'
-                    : 'Coaching will start as soon as they finish; no new work will be offered meanwhile.'}
+                  {LIVE
+                    ? 'The change applies now. Their open conversations stay assigned to them; no new work will be offered.'
+                    : state === 'offline_forced'
+                      ? 'They will be returned to their queues with a priority boost, and customers will not be told to start again.'
+                      : 'Coaching will start as soon as they finish; no new work will be offered meanwhile.'}
                 </span>
               </div>
             )}
