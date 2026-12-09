@@ -77,6 +77,20 @@ function mailer(): Transporter | null {
   return transport;
 }
 
+/**
+ * Platform mail that is not a conversation (invitations). Returns false when no transport is configured
+ * (production without SMTP_URL), so the caller can hand the link to the admin instead.
+ */
+export async function sendSystemEmail(m: { to: string; subject: string; text: string }): Promise<boolean> {
+  const t = mailer();
+  if (!t) return false;
+  const from = process.env.SYSTEM_EMAIL_FROM ?? `AKILI <no-reply@${new URL(config.publicUrl).hostname}>`;
+  await t.sendMail({ from, to: m.to, subject: m.subject, text: m.text });
+  if ((t.options as { jsonTransport?: boolean }).jsonTransport)
+    capturedEmails.push({ from, to: m.to, subject: m.subject, text: m.text, messageId: '' });
+  return true;
+}
+
 export function registerEmail(app: FastifyInstance) {
   app.post('/v1/channels/email/inbound', async (req, reply) => {
     verifyInbound(req);

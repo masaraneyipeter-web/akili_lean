@@ -5,7 +5,9 @@ import { registerEmail } from './gw-channel/email';
 import { registerWhatsApp } from './gw-channel/whatsapp';
 import { registerAiOrchestrator } from './svc-ai-orchestrator';
 import { registerAiops } from './svc-aiops';
+import { registerAnalytics } from './svc-analytics';
 import { registerAudit } from './svc-audit';
+import { registerBilling } from './svc-billing';
 import { registerConfig } from './svc-config';
 import { registerConversation } from './svc-conversation';
 import { registerCustomer } from './svc-customer';
@@ -36,6 +38,8 @@ export function registerModules(app: FastifyInstance, opts: { workers: boolean }
   registerTickets(app, app.log);
   registerAiops(app);
   registerAiOrchestrator(app.log);
+  registerBilling(app, app.log);
+  registerAnalytics(app);
   if (opts.workers) {
     let stop: (() => void) | undefined;
     app.addHook('onReady', async () => { stop = startRouter(app.log); });

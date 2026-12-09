@@ -5,7 +5,42 @@ import { hashPassword, newToken, newTotpSecret, sha256, verifyPassword, verifyTo
 import { systemQuery, withTenant } from '../../lib/db';
 import { ApiError, badRequest, conflict, notFound, unauthorized } from '../../lib/errors';
 import { ctxOf, orgFor, parse, rateLimit, requireUser, SESSION_COOKIE } from '../../lib/http';
+import { AcceptInviteRequest } from '@akili/contracts';
+import type { FastifyReply } from 'fastify';
 import { audit } from '../svc-audit';
+import { sendSystemEmail } from '../gw-channel/email';
+
+const INVITE_DAYS = 7;
+/** Where each role signs in (the deployment serves each app under its own path; see infra/). */
+export const APP_PATH: Record<'agent' | 'supervisor' | 'admin', string> = { agent: '/agent/', supervisor: '/supervisor/', admin: '/admin/' };
+const inviteUrl = (role: 'agent' | 'supervisor' | 'admin', token: string) => `${config.publicUrl.replace(/\/$/, '')}${APP_PATH[role]}?invite=${token}`;
+
+/** Creates a session for a signed-in user and sets the cookie. */
+async function startSession(reply: FastifyReply, u: any, userAgent: string, traceId: string, action: string) {
+  const { token, hash } = newToken();
+  const ctx = { tenantId: u.tenant_id, orgIds: [u.organization_id], userId: u.user_id, traceId };
+  await withTenant(ctx, async (tx) => {
+    await tx.query(
+      `insert into app.session (tenant_id, organization_id, user_id, token_hash, expires_at, user_agent)
+       values ($1, $2, $3, $4, now() + make_interval(days => $5), $6)`,
+      [u.tenant_id, u.organization_id, u.user_id, hash, config.sessionDays, userAgent.slice(0, 200)]);
+    await tx.query(`update app.app_user set last_active_at = now() where id = $1`, [u.user_id]);
+    await audit(tx, ctx, { organizationId: u.organization_id, action, objectType: 'user', objectId: u.user_id });
+  });
+  reply.setCookie(SESSION_COOKIE, token, {
+    httpOnly: true, secure: config.cookieSecure, sameSite: 'strict', path: '/', maxAge: config.sessionDays * 86400,
+  });
+  return { token, expiresInDays: config.sessionDays };
+}
+
+/** Sends the invitation; the link is also returned to the admin, who can pass it on if mail is not set up. */
+async function sendInvite(u: { email: string; name: string; role: 'agent' | 'supervisor' | 'admin' }, tenantName: string, token: string) {
+  const url = inviteUrl(u.role, token);
+  const emailed = await sendSystemEmail({ to: u.email, subject: `You're invited to ${tenantName} on AKILI`,
+    text: `Hello ${u.name},\n\nYou have been invited to ${tenantName} on AKILI. Choose a password to finish setting up your account:\n\n${url}\n\nThe link works once and expires in ${INVITE_DAYS} days.` })
+    .catch(() => false);
+  return { inviteUrl: url, emailed };
+}
 
 const Login = z.object({ email: z.string().email(), password: z.string().min(1).max(200), totp: z.string().regex(/^\d{6}$/).optional() });
 const InviteUser = z.object({
@@ -35,19 +70,20 @@ export function registerIdentity(app: FastifyInstance) {
       if (!body.totp) throw new ApiError(401, 'mfa_required', 'Enter the 6-digit code from your authenticator app');
       if (!verifyTotp(u.mfa_secret, body.totp)) throw unauthorized('That code is not valid');
     }
-    const { token, hash } = newToken();
-    const ctx = { tenantId: u.tenant_id, orgIds: [u.organization_id], userId: u.user_id, traceId: req.id };
-    await withTenant(ctx, async (tx) => {
-      await tx.query(
-        `insert into app.session (tenant_id, organization_id, user_id, token_hash, expires_at, user_agent)
-         values ($1, $2, $3, $4, now() + make_interval(days => $5), $6)`,
-        [u.tenant_id, u.organization_id, u.user_id, hash, config.sessionDays, String(req.headers['user-agent'] ?? '').slice(0, 200)]);
-      await audit(tx, ctx, { organizationId: u.organization_id, action: 'session.created', objectType: 'user', objectId: u.user_id });
-    });
-    reply.setCookie(SESSION_COOKIE, token, {
-      httpOnly: true, secure: config.cookieSecure, sameSite: 'strict', path: '/', maxAge: config.sessionDays * 86400,
-    });
-    return { token, expiresInDays: config.sessionDays };
+    return startSession(reply, u, String(req.headers['user-agent'] ?? ''), req.id, 'session.created');
+  });
+
+  app.post('/v1/auth/accept-invite', async (req, reply) => {
+    if (!rateLimit(`invite:${req.ip}`, 10)) throw new ApiError(429, 'rate_limited', 'Too many attempts. Wait a minute.');
+    const body = parse(AcceptInviteRequest, req.body);
+    const { rows } = await systemQuery(`select * from platform.auth_find_invite($1)`, [sha256(body.token)]);
+    const u = rows[0];
+    if (!u) throw new ApiError(400, 'invite_invalid', 'This invitation link is not valid or has expired. Ask your admin for a new one.');
+    const hash = await hashPassword(body.password);
+    await withTenant({ tenantId: u.tenant_id, orgIds: [u.organization_id], userId: u.user_id }, (tx) =>
+      tx.query(`update app.app_user set password_hash = $2, status = 'active', invite_token_hash = null, invite_expires_at = null where id = $1 and status = 'invited'`,
+        [u.user_id, hash]));
+    return startSession(reply, u, String(req.headers['user-agent'] ?? ''), req.id, 'user.invite_accepted');
   });
 
   app.post('/v1/auth/logout', async (req, reply) => {
@@ -102,7 +138,7 @@ export function registerIdentity(app: FastifyInstance) {
         `select u.id, u.email, u.name, u.role, u.status, u.mfa_enabled, u.languages, u.capacity, u.organization_id,
                 array(select a.organization_id from app.user_org_access a where a.user_id = u.id) as organization_ids,
                 pr.state, pr.state_since
-         from app.app_user u left join app.agent_presence pr on pr.user_id = u.id order by u.name`);
+         , u.last_active_at from app.app_user u left join app.agent_presence pr on pr.user_id = u.id order by u.name`);
       return { items: rows.map(userDto) };
     });
   });
@@ -114,13 +150,15 @@ export function registerIdentity(app: FastifyInstance) {
     const home = orgFor(ctx, p, body.organizationIds[0]);
     for (const o of body.organizationIds) orgFor(ctx, p, o);
     const passwordHash = body.password ? await hashPassword(body.password) : null;
+    const invite = passwordHash ? null : newToken();
     const user = await withTenant(ctx, async (tx) => {
       const exists = await systemQuery(`select 1 from platform.auth_find_user($1)`, [body.email]);
       if (exists.rowCount) throw conflict('A user with that email already exists');
       const { rows } = await tx.query(
-        `insert into app.app_user (tenant_id, organization_id, email, name, role, password_hash, status, languages, capacity)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
-        [p.tenantId, home, body.email, body.name, body.role, passwordHash, passwordHash ? 'active' : 'invited', body.languages, body.capacity]);
+        `insert into app.app_user (tenant_id, organization_id, email, name, role, password_hash, status, languages, capacity, invite_token_hash, invite_expires_at)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, case when $10::bytea is null then null else now() + make_interval(days => $11) end) returning *`,
+        [p.tenantId, home, body.email, body.name, body.role, passwordHash, passwordHash ? 'active' : 'invited', body.languages, body.capacity,
+          invite?.hash ?? null, INVITE_DAYS]);
       for (const o of body.organizationIds)
         await tx.query(`insert into app.user_org_access (tenant_id, organization_id, user_id) values ($1,$2,$3)`, [p.tenantId, o, rows[0].id]);
       await tx.query(`insert into app.agent_presence (tenant_id, organization_id, user_id) values ($1,$2,$3)`, [p.tenantId, home, rows[0].id]);
@@ -129,7 +167,24 @@ export function registerIdentity(app: FastifyInstance) {
       return { ...rows[0], organization_ids: body.organizationIds };
     });
     reply.code(201);
-    return userDto(user);
+    const sent = invite ? await sendInvite(body, p.tenantName, invite.token) : null;
+    return { ...userDto(user), ...(sent ?? {}) };
+  });
+
+  /** A fresh invitation link (the old one stops working). */
+  app.post('/v1/users/:id/invite', async (req) => {
+    const p = requireUser(req, 'admin');
+    const { id } = req.params as { id: string };
+    const ctx = ctxOf(req, p);
+    const invite = newToken();
+    const u = await withTenant(ctx, async (tx) => {
+      const r = (await tx.query(`update app.app_user set invite_token_hash = $2, invite_expires_at = now() + make_interval(days => $3)
+                                 where id = $1 and status = 'invited' returning *`, [id, invite.hash, INVITE_DAYS])).rows[0];
+      if (!r) throw conflict('Only a person who has not accepted their invitation can be sent a new one');
+      await audit(tx, ctx, { organizationId: r.organization_id, action: 'user.invite_resent', objectType: 'user', objectId: id });
+      return r;
+    });
+    return sendInvite(u, p.tenantName, invite.token);
   });
 
   app.patch('/v1/users/:id', async (req) => {
@@ -164,6 +219,7 @@ function userDto(u: any) {
     id: u.id, email: u.email, name: u.name, role: u.role, status: u.status, mfaEnabled: u.mfa_enabled,
     languages: u.languages, capacity: Number(u.capacity), homeOrganizationId: u.organization_id,
     organizationIds: u.organization_ids ?? [], state: u.state ?? 'offline', stateSince: u.state_since ?? null,
+    lastActiveAt: u.last_active_at ? new Date(u.last_active_at).getTime() : null,
   };
 }
 

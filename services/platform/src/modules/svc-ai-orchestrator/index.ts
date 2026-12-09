@@ -4,7 +4,7 @@ import { emit, on, type DispatchedEvent } from '../../lib/events';
 import { BudgetExhausted, complete, llmAvailable, type Block, type MessageParam, type ToolSpec } from '../gw-llm';
 import { livePrompt, render, type Prompt } from '../svc-aiops';
 import { ensureDisclosure } from '../svc-compliance';
-import { addMessage } from '../svc-conversation';
+import { addMessage, closeConversation } from '../svc-conversation';
 import { checkInbound, checkOutbound, PRE_EMPTIVE, type Signal } from '../svc-guardrail';
 import { searchKnowledge, type Hit } from '../svc-knowledge';
 import { enqueueWork } from '../svc-routing';
@@ -13,7 +13,8 @@ import { enqueueWork } from '../svc-routing';
  * svc-ai-orchestrator: one AI turn per customer message on an AI-led conversation (Part 0 §0.10).
  *   1. Guardrails first: redaction, and signals that must reach a person hand over before any model call.
  *   2. Disclosure before the AI's first word.
- *   3. A bounded tool loop: search_knowledge (tier 0, read-only), send_reply, hand_over_to_human.
+ *   3. A bounded tool loop: search_knowledge (tier 0, read-only), send_reply, hand_over_to_human, and
+ *      close_resolved, which closes only on the customer's own confirming words (checked, not trusted).
  *   4. Grounded or silent: an answer must cite articles retrieved in this turn, and clear the agent's
  *      confidence threshold, or it becomes a handover. Escalation always wins.
  * No database transaction is held open across a model call.
@@ -33,6 +34,7 @@ const SCHEMAS: Record<string, Record<string, unknown>> = {
       confidence: { type: 'number' },
     },
   },
+  close_resolved: { type: 'object', properties: { confirmation_quote: { type: 'string' } }, required: ['confirmation_quote'], additionalProperties: false },
   hand_over_to_human: {
     type: 'object', additionalProperties: false,
     required: ['reason_code', 'reason_text', 'wants', 'established', 'attempted', 'failed', 'outstanding', 'next_action', 'intent', 'customer_sentiment'],
@@ -121,6 +123,7 @@ async function runTurn(e: DispatchedEvent, log: FastifyBaseLogger) {
   // ── 3. Tool loop ────────────────────────────────────────────────────────────────────────────────
   const retrieved = new Map<string, Hit>();
   const trace: ToolTrace[] = [];
+  let closeQuote: string | null = null;
   let outcome: { kind: 'reply'; text: string; replyKind: string; cited: string[]; confidence: number; model: string } | { kind: 'handover'; input: HandoverInput } | { kind: 'fail'; reason: string } = { kind: 'fail', reason: 'no_reply' };
 
   try {
@@ -147,6 +150,10 @@ async function runTurn(e: DispatchedEvent, log: FastifyBaseLogger) {
         } else if (u.name === 'send_reply') {
           outcome = { kind: 'reply', text: String(input.text ?? '').trim(), replyKind: String(input.kind), cited: (input.cited_article_ids ?? []).map(String), confidence: Number(input.confidence ?? 0), model: res.model };
           results.push({ type: 'tool_result', tool_use_id: u.id, content: 'Delivered.' });
+          done = true;
+        } else if (u.name === 'close_resolved') {
+          closeQuote = String(input.confirmation_quote ?? '');
+          results.push({ type: 'tool_result', tool_use_id: u.id, content: 'Closed.' });
           done = true;
         } else if (u.name === 'hand_over_to_human') {
           outcome = { kind: 'handover', input: input as HandoverInput };
@@ -195,7 +202,12 @@ async function runTurn(e: DispatchedEvent, log: FastifyBaseLogger) {
       });
       await emit(tx, ctx, { type: 'akili.ai.turn.completed', source: 'svc-ai-orchestrator', subject: conversationId, organizationId: conv.organization_id,
         data: { conversationId, kind: o.replyKind, confidence: o.confidence, citations: cited.length, tools: trace.length } });
+      if (closeQuote !== null) await closeIfConfirmed(tx, ctx, now, closeQuote, check.redacted);
       return;
+    }
+    if (outcome.kind === 'fail' && outcome.reason === 'no_reply' && closeQuote !== null) {
+      // A close with no closing words: allowed only on the customer's confirmation, else a person looks at it.
+      if (await closeIfConfirmed(tx, ctx, now, closeQuote, check.redacted)) return;
     }
     if (outcome.kind === 'handover') {
       const h = outcome.input;
@@ -214,6 +226,19 @@ async function runTurn(e: DispatchedEvent, log: FastifyBaseLogger) {
     }
     await handOver(tx, ctx, now, { ...simplePackage(outcome.reason, reasonText(outcome.reason), now), tools: trace }, outcome.reason === 'ai_error' || outcome.reason === 'ai_budget_exhausted' ? 'silent' : 'transition');
   });
+}
+
+const norm = (t: string) => t.toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/**
+ * Closes as resolved only if the quoted confirmation really is in the customer's latest message and the
+ * conversation never went to a person. The quote becomes the ledger's customer_confirmed evidence.
+ */
+async function closeIfConfirmed(tx: Tx, ctx: TenantContext, conv: any, quote: string, latestCustomerText: string) {
+  const q = norm(quote);
+  if (q.length < 2 || !norm(latestCustomerText).includes(q) || conv.handover || conv.assigned_user_id) return false;
+  await closeConversation(tx, ctx, conv, { by: 'ai', resolution: { basis: 'customer_confirmed', quote: quote.slice(0, 280) } });
+  return true;
 }
 
 /** Conversation history as model messages: customer → user, AI → assistant. Customer text is always redacted. */

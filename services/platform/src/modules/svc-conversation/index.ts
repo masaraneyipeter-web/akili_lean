@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { withTenant, type TenantContext, type Tx } from '../../lib/db';
 import { badRequest, conflict, notFound, unprocessable } from '../../lib/errors';
-import { emit } from '../../lib/events';
+import { emit, on } from '../../lib/events';
+import { enqueue, handleJob } from '../../lib/jobs';
 import { ctxOf, idempotent, parse, requireUser } from '../../lib/http';
 import { audit } from '../svc-audit';
 import { customerSummary } from '../svc-customer';
@@ -141,7 +142,34 @@ const Send = z.object({ text: z.string().min(1).max(8000), internal: z.boolean()
 const Close = z.object({ dispositionCode: z.string().min(1).max(60), note: z.string().max(4000).default('') });
 const Tags = z.object({ tags: z.array(z.string().min(1).max(40)).max(20) });
 
+/**
+ * How long an AI-led conversation may sit without a customer message before it closes on its own. A close
+ * for inactivity is never a resolution (Part 21 §21.4.2): the ledger records it as contained, free.
+ */
+export const IDLE_CLOSE_MS: Record<Channel, number> = { web_chat: 30 * 60_000, whatsapp: 24 * 3600_000, email: 72 * 3600_000 };
+
 export function registerConversation(app: FastifyInstance) {
+  on('akili.conversation.message.received', 'svc-conversation.idle-close-schedule', async (e) => {
+    const ctx = { tenantId: e.tenantId, orgIds: [e.organizationId] };
+    await withTenant(ctx, async (tx) => {
+      const c = (await tx.query(`select id, channel, ai_led, state from app.conversation where id = $1`, [e.data.conversationId])).rows[0];
+      if (!c || c.state !== 'open' || !c.ai_led) return;
+      await enqueue(tx, ctx, { kind: 'conversation.idle_close', organizationId: e.organizationId, dedupeKey: `idle:${e.data.messageId}`,
+        payload: { conversationId: c.id }, runAt: new Date(Date.now() + IDLE_CLOSE_MS[c.channel as Channel]) });
+    });
+  });
+
+  handleJob('conversation.idle_close', async (job) => {
+    const ctx = { tenantId: job.tenantId, orgIds: [job.organizationId] };
+    await withTenant(ctx, async (tx) => {
+      const c = (await tx.query(`select * from app.conversation where id = $1 for update`, [job.payload.conversationId])).rows[0];
+      if (!c || c.state !== 'open' || !c.ai_led || c.assigned_user_id || c.handover) return;
+      const idleFor = Date.now() - new Date(c.last_customer_message_at ?? c.created_at).getTime();
+      if (idleFor < IDLE_CLOSE_MS[c.channel as Channel] - 1000) return; // a later message scheduled its own check
+      await closeConversation(tx, ctx, c, { by: 'system', reason: 'inactivity' });
+    });
+  });
+
   /** scope=mine: offered to or assigned to me. scope=open (supervisor): every open conversation in scope. */
   app.get('/v1/conversations', async (req) => {
     const p = requireUser(req);
@@ -232,13 +260,15 @@ export function registerConversation(app: FastifyInstance) {
 }
 
 /** Closes a conversation, its work item and its clocks, and emits conversation.closed. */
-export async function closeConversation(tx: Tx, ctx: TenantContext, conv: any, o: { by: 'agent' | 'customer' | 'ai' | 'system'; dispositionCode?: string; note?: string }) {
+export async function closeConversation(tx: Tx, ctx: TenantContext, conv: any, o: { by: 'agent' | 'customer' | 'ai' | 'system'; dispositionCode?: string; note?: string;
+  reason?: 'inactivity'; resolution?: { basis: 'customer_confirmed'; quote: string } }) {
   await tx.query(`update app.conversation set state = 'closed', closed_at = now(), disposition_code = coalesce($2, disposition_code),
                     wrap_note = coalesce($3, wrap_note) where id = $1`, [conv.id, o.dispositionCode ?? null, o.note ?? null]);
   await tx.query(`update app.work_item set state = 'done', closed_at = now() where conversation_id = $1 and state not in ('done', 'abandoned')`, [conv.id]);
   await stopTimers(tx, 'conversation', conv.id, ['first_response', 'next_response', 'resolution']);
   await emit(tx, ctx, { type: 'akili.conversation.conversation.closed', source: 'svc-conversation', subject: conv.id, organizationId: conv.organization_id,
-    data: { conversationId: conv.id, by: o.by, dispositionCode: o.dispositionCode ?? null, aiLed: conv.ai_led, assignedUserId: conv.assigned_user_id } });
+    data: { conversationId: conv.id, by: o.by, dispositionCode: o.dispositionCode ?? null, aiLed: conv.ai_led, assignedUserId: conv.assigned_user_id,
+      reason: o.reason ?? null, resolution: o.resolution ?? null } });
 }
 
 /** Starts the customer-waiting clock used by the desktop (next response while a human holds the conversation). */
@@ -291,4 +321,47 @@ export async function getConversation(tx: Tx, conversationId: string) {
 /** A conversation's customer-visible messages, oldest first (a ticket's public timeline). */
 export async function publicMessages(tx: Tx, conversationId: string) {
   return (await tx.query(`select * from app.message where conversation_id = $1 and kind in ('text', 'template') order by created_at, id`, [conversationId])).rows;
+}
+
+// ── Read models for svc-analytics (module boundary: analytics asks, conversation answers) ───────────
+
+/** Per UTC day, organisation, channel and language since `from`: what came in and how it went. */
+export async function dailyConversationFacts(tx: Tx, from: Date) {
+  return (await tx.query(
+    `select date_trunc('day', c.created_at at time zone 'UTC') as day, c.organization_id, c.channel, coalesce(c.language, 'en') as language,
+       count(*)::int as offered,
+       count(*) filter (where c.ai_led)::int as eligible,
+       count(*) filter (where not c.ai_led)::int as human_only,
+       count(*) filter (where c.state = 'closed')::int as handled,
+       count(*) filter (where c.state = 'closed' and c.assigned_user_id is not null)::int as human_handled,
+       coalesce(sum(extract(epoch from c.closed_at - c.created_at)) filter (where c.state = 'closed' and c.assigned_user_id is not null), 0)::float as handle_sec,
+       coalesce(sum(extract(epoch from f.first_reply - c.created_at)) filter (where f.first_reply is not null), 0)::float as frt_sec,
+       count(f.first_reply)::int as frt_count,
+       array_remove(array_agg(c.handover->>'reasonCode'), null) as reasons
+     from app.conversation c
+     left join lateral (select min(m.created_at) as first_reply from app.message m
+                        where m.conversation_id = c.id and m.role in ('human_agent', 'ai_agent') and m.kind in ('text', 'template')) f on true
+     where c.created_at >= $1
+     group by 1, 2, 3, 4`, [from])).rows;
+}
+
+/** Per queue, today (UTC): AI-led conversations, how many the AI kept, how many it handed over, how many it holds now. */
+export async function queueAiToday(tx: Tx) {
+  return (await tx.query(
+    `select queue_id, count(*)::int as eligible,
+       count(*) filter (where handover is null and state = 'closed')::int as contained,
+       count(*) filter (where handover is not null)::int as handovers,
+       count(*) filter (where handover is null and state = 'open')::int as active
+     from app.conversation where ai_led and created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC' group by queue_id`)).rows;
+}
+
+/** Open conversations for the supervisor's live monitor, newest activity first, with their recent messages. */
+export async function liveConversations(tx: Tx, limit = 60) {
+  const convs = (await tx.query(
+    `select c.* from app.conversation c where c.state = 'open' order by c.updated_at desc limit $1`, [limit])).rows;
+  if (!convs.length) return [];
+  const msgs = (await tx.query(
+    `select * from (select m.*, row_number() over (partition by m.conversation_id order by m.created_at desc, m.id desc) as rn
+                    from app.message m where m.conversation_id = any($1)) x where rn <= 30 order by created_at, id`, [convs.map((c) => c.id)])).rows;
+  return convs.map((c) => ({ ...c, messages: msgs.filter((m) => m.conversation_id === c.id).map(messageDto) }));
 }

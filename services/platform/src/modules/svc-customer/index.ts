@@ -60,6 +60,13 @@ export function mask(kind: string, v: string): string {
   return '••••';
 }
 
+/** Display names for a set of customers (for read models in other modules). */
+export async function customerNames(tx: Tx, ids: string[]) {
+  if (!ids.length) return new Map<string, string>();
+  const rows = (await tx.query(`select id, name from app.customer where id = any($1)`, [ids])).rows;
+  return new Map<string, string>(rows.map((r) => [r.id, r.name ?? 'Visitor']));
+}
+
 export async function customerSummary(tx: Tx, customerId: string) {
   const c = (await tx.query(`select * from app.customer where id = $1`, [customerId])).rows[0];
   if (!c) return null;

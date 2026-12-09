@@ -146,3 +146,12 @@ export function registerPresence(app: FastifyInstance, log: FastifyBaseLogger) {
     realtime.toUser(e.data.userId, { type: 'state', state: e.data.state, reason: e.data.reason });
   });
 }
+
+/** Every active person with their presence state (the supervisor floor adds routing's workload). */
+export async function agentFloor(tx: Tx) {
+  const { rows } = await tx.query(
+    `select u.id, u.name, u.email, u.role, u.languages, u.capacity, u.organization_id, pr.state, pr.reason, pr.pending_state, pr.state_since,
+       array(select a.organization_id from app.user_org_access a where a.user_id = u.id) as organization_ids
+     from app.app_user u join app.agent_presence pr on pr.user_id = u.id where u.status = 'active' order by u.name`);
+  return rows.map((r) => ({ ...r, online: realtime.isOnline(r.id) }));
+}

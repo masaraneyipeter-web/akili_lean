@@ -79,7 +79,7 @@ describe('AI agent and handover', () => {
 
     // The system prompt is the platform default, rendered; the tools carry the prompt row's descriptions.
     expect(seenRequest!.system).not.toContain('{{');
-    expect(seenRequest!.tools.map((t) => t.name).sort()).toEqual(['hand_over_to_human', 'search_knowledge', 'send_reply']);
+    expect(seenRequest!.tools.map((t) => t.name).sort()).toEqual(['close_resolved', 'hand_over_to_human', 'search_knowledge', 'send_reply']);
     expect(seenRequest!.tools.every((t) => t.description.length > 20)).toBe(true);
 
     const { items } = await visible(s.token);

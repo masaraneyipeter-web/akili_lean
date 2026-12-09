@@ -39,7 +39,8 @@ export async function enqueueWork(tx: Tx, ctx: TenantContext, w: EnqueueInput) {
   const { rows } = await tx.query(
     `insert into app.work_item (tenant_id, organization_id, type, conversation_id, customer_id, queue_id, priority, required_skills,
        required_language, concurrency_cost, routing_context, enqueued_at)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, now()) returning id`,
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
+       $11::jsonb || jsonb_build_object('channel', (select channel from app.conversation where id = $4)), now()) returning id`,
     [ctx.tenantId, w.organizationId, type, w.conversationId, w.customerId, queueId, Math.max(0, Math.min(100, w.priority ?? 50)),
       q?.required_skills ?? [], w.language ?? q?.language ?? null, COST[type] ?? 0.5, w.context ?? {}]);
   await tx.query(`update app.conversation set queue_id = $2, ai_led = false, assigned_user_id = null where id = $1`, [w.conversationId, queueId]);
@@ -249,18 +250,62 @@ export function registerRouting(app: FastifyInstance) {
   /** Queue runtime state for supervisors (svc-routing owns runtime state; definitions are svc-config's). */
   app.get('/v1/queues/live', async (req) => {
     const p = requireUser(req, 'supervisor');
-    return withTenant(ctxOf(req, p), async (tx) => {
-      const { rows } = await tx.query(
-        `select q.id, q.name, q.organization_id, q.channels,
-           count(w.*) filter (where w.state in ('pending', 'offered'))::int as waiting,
-           extract(epoch from now() - min(w.enqueued_at) filter (where w.state in ('pending', 'offered')))::int as longest_wait_s,
-           count(w.*) filter (where w.state = 'active')::int as active,
-           (select count(*)::int from app.queue_member m join app.agent_presence pr on pr.user_id = m.user_id
-              where m.queue_id = q.id and pr.state in ('available', 'on_interaction')) as agents_available,
-           (select count(*)::int from app.queue_member m where m.queue_id = q.id) as agents_total
-         from app.queue q left join app.work_item w on w.queue_id = q.id and w.state in ('pending', 'offered', 'active')
-         group by q.id order by q.name`);
-      return { items: rows };
-    });
+    return withTenant(ctxOf(req, p), async (tx) => ({ items: await queueFloor(tx) }));
   });
+}
+
+/** Service level threshold for "answered in time" when a queue has no explicit one (80/60 convention). */
+export const SL_THRESHOLD_S = 60;
+
+/** Each queue right now and so far today (UTC): waiting, staffing, offered, answered in time, abandoned. */
+export async function queueFloor(tx: Tx) {
+  return (await tx.query(
+    `select q.id, q.name, q.organization_id, q.channels, q.language,
+       count(w.*) filter (where w.state in ('pending', 'offered'))::int as waiting,
+       extract(epoch from now() - min(w.enqueued_at) filter (where w.state in ('pending', 'offered')))::int as longest_wait_s,
+       min(w.enqueued_at) filter (where w.state in ('pending', 'offered')) as oldest_at,
+       count(w.*) filter (where w.state in ('assigned', 'active', 'parked', 'wrapping'))::int as active,
+       array_remove(array_agg(extract(epoch from now() - w.enqueued_at)::int) filter (where w.state in ('pending', 'offered')), null) as waits,
+       (select count(*)::int from app.queue_member m join app.agent_presence pr on pr.user_id = m.user_id
+          where m.queue_id = q.id and pr.state in ('available', 'on_interaction')) as agents_available,
+       (select count(*)::int from app.queue_member m join app.agent_presence pr on pr.user_id = m.user_id
+          where m.queue_id = q.id and pr.state <> 'offline') as agents_staffed,
+       (select count(*)::int from app.queue_member m where m.queue_id = q.id) as agents_total,
+       t.offered, t.handled, t.abandoned, t.sl_eligible, t.sl_met, t.asa_s
+     from app.queue q
+     left join app.work_item w on w.queue_id = q.id and w.state in ('pending', 'offered', 'assigned', 'active', 'parked', 'wrapping')
+     left join lateral (
+       select count(*)::int as offered,
+              count(*) filter (where x.first_assigned_at is not null)::int as handled,
+              count(*) filter (where x.state in ('done', 'abandoned') and x.first_assigned_at is null)::int as abandoned,
+              count(*) filter (where x.first_assigned_at is not null or x.state in ('done', 'abandoned'))::int as sl_eligible,
+              count(*) filter (where x.first_assigned_at is not null and x.first_assigned_at - x.enqueued_at <= make_interval(secs => ${SL_THRESHOLD_S}))::int as sl_met,
+              coalesce(avg(extract(epoch from x.first_assigned_at - x.enqueued_at)) filter (where x.first_assigned_at is not null), 0)::float as asa_s
+       from app.work_item x where x.queue_id = q.id and x.enqueued_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC') t on true
+     group by q.id, t.offered, t.handled, t.abandoned, t.sl_eligible, t.sl_met, t.asa_s order by q.name`)).rows;
+}
+
+/** Per UTC day, organisation and channel: abandoned in queue and answered within the service-level threshold. */
+export async function dailyRoutingFacts(tx: Tx, from: Date) {
+  return (await tx.query(
+    `select date_trunc('day', w.enqueued_at at time zone 'UTC') as day, w.organization_id,
+       case w.type when 'email' then 'email' else coalesce(w.routing_context->>'channel', 'web_chat') end as channel,
+       count(*) filter (where w.state in ('done', 'abandoned') and w.first_assigned_at is null and w.closed_at - w.enqueued_at > interval '5 seconds')::int as abandoned,
+       count(*) filter (where w.state in ('done', 'abandoned') and w.first_assigned_at is null and w.closed_at - w.enqueued_at <= interval '5 seconds')::int as short_abandons,
+       count(*) filter (where w.first_assigned_at is not null or w.state in ('done', 'abandoned'))::int as sl_eligible,
+       count(*) filter (where w.first_assigned_at - w.enqueued_at <= make_interval(secs => ${SL_THRESHOLD_S}))::int as sl_met
+     from app.work_item w where w.enqueued_at >= $1 group by 1, 2, 3`, [from])).rows;
+}
+
+/** Each person's routed work: what they hold now, how loaded they are, and today's handled count and handle time. */
+export async function agentWorkload(tx: Tx) {
+  return (await tx.query(
+    `select w.assigned_user_id as user_id,
+       coalesce(sum(w.concurrency_cost) filter (where w.state in ('active', 'wrapping')), 0)::float as load,
+       coalesce(json_agg(json_build_object('conversationId', w.conversation_id, 'customerId', w.customer_id, 'type', w.type, 'channel', w.routing_context->>'channel'))
+         filter (where w.state in ('active', 'parked', 'wrapping')), '[]') as active,
+       count(*) filter (where w.state = 'done' and w.closed_at > date_trunc('day', now()))::int as handled_today,
+       coalesce(avg(extract(epoch from w.closed_at - w.first_assigned_at)) filter (where w.state = 'done' and w.closed_at > date_trunc('day', now())), 0)::float as aht_s
+     from app.work_item w where w.assigned_user_id is not null and (w.state in ('active', 'parked', 'wrapping') or w.closed_at > date_trunc('day', now()))
+     group by w.assigned_user_id`)).rows;
 }

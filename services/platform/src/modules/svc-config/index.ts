@@ -1,13 +1,15 @@
 import type { FastifyInstance } from 'fastify';
 import { withTenant } from '../../lib/db';
 import { ctxOf, requireUser } from '../../lib/http';
+import { registerAdminConfig } from './admin';
 
 /**
  * svc-config: tenant and organisation configuration (Part 0 §0.5). Definitions are written here and
- * read by everyone else. This file holds the desk's read paths; the versioned admin write paths
- * arrive with the admin console.
+ * read by everyone else. This file holds the desk's read paths; admin.ts holds the versioned admin writes.
  */
 export function registerConfig(app: FastifyInstance) {
+  registerAdminConfig(app);
+
   app.get('/v1/canned-responses', async (req) => {
     const p = requireUser(req);
     return withTenant(ctxOf(req, p), async (tx) => {
