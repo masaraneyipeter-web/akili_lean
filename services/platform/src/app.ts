@@ -1,0 +1,79 @@
+import cookie from '@fastify/cookie';
+import websocket from '@fastify/websocket';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { config } from './lib/config';
+import { appPool } from './lib/db';
+import { ApiError } from './lib/errors';
+import { authenticate } from './lib/http';
+import { Worker } from './lib/worker';
+import { registerModules } from './modules';
+
+export interface BuildOptions {
+  logger?: boolean;
+  workers?: boolean;
+}
+
+export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyInstance; worker?: Worker }> {
+  const app = Fastify({
+    logger: opts.logger === false ? false : {
+      level: process.env.LOG_LEVEL ?? 'info',
+      // Never log bodies, cookies or auth headers (CLAUDE.md rule 9).
+      redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
+    },
+    trustProxy: true,
+    bodyLimit: 5 * 1024 * 1024,
+    genReqId: () => crypto.randomUUID(),
+  });
+
+  await app.register(cookie);
+  await app.register(websocket, { options: { maxPayload: 64 * 1024 } });
+
+  app.addHook('onRequest', async (req, reply) => {
+    reply.header('x-content-type-options', 'nosniff').header('referrer-policy', 'no-referrer').header('x-request-id', req.id);
+    // Widget endpoints are called from customers' own sites; everything else is same-origin.
+    const origin = req.headers.origin;
+    if (req.url.startsWith('/v1/widget') || (origin && config.corsOrigins.includes(origin))) {
+      reply.header('access-control-allow-origin', origin ?? '*').header('vary', 'origin')
+        .header('access-control-allow-headers', 'content-type, authorization, idempotency-key')
+        .header('access-control-allow-methods', 'GET, POST, OPTIONS');
+      if (req.method === 'OPTIONS') return reply.code(204).send();
+    }
+    req.principal = await authenticate(req);
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof ApiError) {
+      return reply.code(err.status).send({ error: { code: err.code, message: err.message, details: err.details } });
+    }
+    const e = err as { validation?: unknown; statusCode?: number; message: string; code?: string };
+    if (e.validation || (e.statusCode && e.statusCode < 500)) {
+      return reply.code(e.statusCode ?? 400).send({ error: { code: 'bad_request', message: e.message } });
+    }
+    if (e.code === '42501') {
+      req.log.warn({ err }, 'row-level security refused a write');
+      return reply.code(403).send({ error: { code: 'forbidden', message: 'Not allowed' } });
+    }
+    req.log.error({ err }, 'unhandled error');
+    return reply.code(500).send({ error: { code: 'internal', message: 'Something went wrong. It has been logged.' } });
+  });
+
+  app.get('/healthz', async () => ({ ok: true }));
+  app.get('/readyz', async (_req, reply) => {
+    try {
+      await appPool().query('select 1');
+      return { ok: true };
+    } catch {
+      return reply.code(503).send({ ok: false });
+    }
+  });
+
+  registerModules(app);
+
+  let worker: Worker | undefined;
+  if (opts.workers ?? config.workers) {
+    worker = new Worker(app.log);
+    app.addHook('onReady', () => worker!.start());
+    app.addHook('onClose', () => worker!.stop());
+  }
+  return { app, worker };
+}
