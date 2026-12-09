@@ -1,3 +1,4 @@
+import { LIVE } from '@akili/client';
 import { useShallow } from 'zustand/react/shallow';
 import { articles, customerById, langByCode, simFetch, tierEffectiveText, timelineFor, type Conversation, type Customer } from '@akili/testing';
 import { useQuery } from '@tanstack/react-query';
@@ -104,6 +105,7 @@ export function ContextPane({ conv }: { conv: Conversation | undefined }) {
 function Customer360({ c, conv }: { c: Customer; conv: Conversation }) {
   const lang = langByCode(c.language);
   const tier = tierEffectiveText(lang);
+  const revealedValues = useDesk((s) => s.revealedValues);
   return (
     <div className="space-y-4">
       <div>
@@ -124,9 +126,7 @@ function Customer360({ c, conv }: { c: Customer; conv: Conversation }) {
             </Tooltip>
           </Dd>
           <Dt>Location</Dt>
-          <Dd>
-            {c.city}, {c.country}
-          </Dd>
+          <Dd>{c.city || c.country ? `${c.city}${c.city && c.country ? ', ' : ''}${c.country}` : '—'}</Dd>
           <Dt>Identity match</Dt>
           <Dd>
             {pct(c.matchConfidence)} · <span className="text-muted">{c.matchBasis}</span>
@@ -140,6 +140,14 @@ function Customer360({ c, conv }: { c: Customer; conv: Conversation }) {
           <span className="font-normal normal-case tracking-normal text-faint">masked by the server</span>
         </SectionLabel>
         <div className="space-y-1">
+          {LIVE ? (
+            <>
+              {c.maskedPhone !== '—' && <Masked fieldKey={`${c.id}:phone`} label="Phone" value={c.maskedPhone} revealed={revealedValues[`${c.id}:phone`] ?? c.maskedPhone} />}
+              {c.maskedEmail !== '—' && <Masked fieldKey={`${c.id}:email`} label="Email" value={c.maskedEmail} revealed={revealedValues[`${c.id}:email`] ?? c.maskedEmail} />}
+              {c.maskedPhone === '—' && c.maskedEmail === '—' && <p className="text-xs text-muted">No contact details on file yet.</p>}
+            </>
+          ) : (
+          <>
           <Masked fieldKey={`${c.id}:phone`} label="Phone" value={c.maskedPhone} revealed={unmask(c.maskedPhone, c.id)} />
           <Masked fieldKey={`${c.id}:email`} label="Email" value={c.maskedEmail} revealed={`${c.name.split(' ')[0].toLowerCase()}.${c.name.split(' ')[1].toLowerCase()}@mail.com`} />
           <Masked fieldKey={`${c.id}:id`} label="National ID" value={c.maskedId} revealed={c.maskedId.replace('••••', '22198')} />
@@ -152,10 +160,16 @@ function Customer360({ c, conv }: { c: Customer; conv: Conversation }) {
               </Tooltip>
             </span>
           </div>
+          </>
+          )}
         </div>
       </div>
 
-      <FederatedPanel conv={conv} />
+      {LIVE ? (
+        <p className="rounded-md border border-dashed border-border px-2.5 py-2 text-xs text-muted">No business systems are connected for this organisation yet.</p>
+      ) : (
+        <FederatedPanel conv={conv} />
+      )}
 
       <div>
         <SectionLabel className="mb-1.5">Consent & contactability</SectionLabel>

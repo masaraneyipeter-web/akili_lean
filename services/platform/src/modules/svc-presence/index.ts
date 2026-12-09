@@ -1,12 +1,11 @@
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { withTenant, type TenantContext, type Tx } from '../../lib/db';
+import { tenantContext, withTenant, type TenantContext, type Tx } from '../../lib/db';
 import { conflict, notFound } from '../../lib/errors';
 import { emit, on } from '../../lib/events';
 import { ctxOf, parse, requireUser, type Principal } from '../../lib/http';
 import { audit } from '../svc-audit';
 import { realtime } from '../svc-realtime';
-import { tenantContext } from '../svc-routing';
 
 export const AGENT_STATES = ['available', 'on_interaction', 'wrap_up', 'break', 'lunch', 'training', 'meeting', 'coaching', 'offline'] as const;
 export type AgentState = (typeof AGENT_STATES)[number];

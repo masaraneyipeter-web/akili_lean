@@ -51,3 +51,9 @@ export async function withTenant<T>(ctx: TenantContext, fn: (tx: Tx) => Promise<
 export async function systemQuery<R extends pg.QueryResultRow>(sql: string, params: unknown[] = []) {
   return appPool().query<R>(sql, params);
 }
+
+/** A tenant-wide system context (every organisation): routing and presence act for the whole tenant. */
+export async function tenantContext(tenantId: string): Promise<TenantContext> {
+  const { rows } = await appPool().query(`select platform.tenant_orgs($1) as ids`, [tenantId]);
+  return { tenantId, orgIds: rows[0].ids };
+}

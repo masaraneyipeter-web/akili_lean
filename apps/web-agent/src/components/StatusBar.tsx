@@ -1,3 +1,4 @@
+import { LIVE } from '@akili/client';
 import { bus } from '@akili/testing';
 import {
   Kbd,
@@ -75,7 +76,7 @@ export function StatusBar() {
         AHT <b className="tabular text-fg">{formatDuration(me.ahtSec * 1000)}</b>
       </span>
       <span className="ml-auto" />
-      <Menu>
+      {!LIVE && <Menu>
         <MenuTrigger className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-medium text-ai hover:bg-ai-soft">
           <FlaskConical className="size-3.5" /> Demo controls
         </MenuTrigger>
@@ -100,7 +101,7 @@ export function StatusBar() {
             Reset the demo (all tabs)
           </MenuItem>
         </MenuContent>
-      </Menu>
+      </Menu>}
       <button onClick={() => open('shortcuts')} className="inline-flex cursor-pointer items-center gap-1 rounded px-1 hover:bg-surface-2 hover:text-fg">
         <Keyboard className="size-3.5" /> Shortcuts <Kbd>?</Kbd>
       </button>

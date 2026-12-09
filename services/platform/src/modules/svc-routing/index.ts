@@ -1,11 +1,12 @@
 import type { FastifyInstance, FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
-import { appPool, withTenant, type TenantContext, type Tx } from '../../lib/db';
+import { appPool, tenantContext, withTenant, type TenantContext, type Tx } from '../../lib/db';
 import { conflict, notFound } from '../../lib/errors';
 import { emit, on } from '../../lib/events';
 import { ctxOf, parse, requireUser } from '../../lib/http';
 import { audit } from '../svc-audit';
 import { addMessage, conversationDtos } from '../svc-conversation';
+import { setState } from '../svc-presence';
 import { realtime } from '../svc-realtime';
 import { startTimer } from '../svc-sla';
 
@@ -22,11 +23,7 @@ export interface EnqueueInput {
 
 const COST: Record<string, number> = { chat: 0.5, social_message: 0.34, email: 0.25 }; // §0.8 concurrency costs
 
-/** A tenant-wide system context: the router acts for the whole tenant and checks org access per item. */
-export async function tenantContext(tenantId: string): Promise<TenantContext> {
-  const { rows } = await appPool().query(`select platform.tenant_orgs($1) as ids`, [tenantId]);
-  return { tenantId, orgIds: rows[0].ids };
-}
+export { tenantContext };
 
 /**
  * Puts a conversation in front of humans: one live work item per conversation (idempotent), the
@@ -164,20 +161,22 @@ export function registerRouting(app: FastifyInstance) {
     const p = requireUser(req);
     const { id } = req.params as { id: string };
     const ctx = ctxOf(req, p);
-    return withTenant(ctx, async (tx) => {
+    const out = await withTenant(ctx, async (tx) => {
       const w = (await tx.query(`select * from app.work_item where id = $1 for update`, [id])).rows[0];
       if (!w) throw notFound('Work item');
       if (w.state !== 'offered' || w.offered_to !== p.userId) throw conflict('This offer is no longer yours to accept');
       await tx.query(`update app.work_item set state = 'active', assigned_user_id = $2, first_assigned_at = coalesce(first_assigned_at, now()),
                         offered_to = null, offer_expires_at = null where id = $1`, [id, p.userId]);
       await tx.query(`update app.conversation set assigned_user_id = $2, ai_led = false where id = $1`, [w.conversation_id, p.userId]);
-      await tx.query(`update app.agent_presence set state = 'on_interaction', state_since = case when state = 'on_interaction' then state_since else now() end
-                      where user_id = $1`, [p.userId]);
       await addMessage(tx, ctx, { conversationId: w.conversation_id, role: 'system', kind: 'transition', body: `${p.name.split(' ')[0]} joined the conversation` });
       await emit(tx, ctx, { type: 'akili.routing.work_item.assigned', source: 'svc-routing', subject: id, organizationId: w.organization_id,
         data: { workItemId: id, conversationId: w.conversation_id, userId: p.userId, agentName: p.name } });
       return { ok: true, conversationId: w.conversation_id };
     });
+    // After commit. The presence row lives in the agent's home organisation, which may be outside the request's narrowed set.
+    const wide = await tenantContext(p.tenantId);
+    await withTenant(wide, (tx) => setState(tx, wide, p.userId, 'on_interaction'));
+    return out;
   });
 
   app.post('/v1/work-items/:id/reject', async (req) => {

@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@akili/client": "workspace:*",
     "@akili/testing": "workspace:*",
     "@akili/ui": "workspace:*",
     "@tanstack/react-query": "^5.85.0",

@@ -5,7 +5,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss()],
-  server: { port: 5174, strictPort: true, host: true },
+  server: { port: 5174, strictPort: true, host: true, proxy: { '/v1': { target: process.env.AKILI_DEV_API ?? 'http://localhost:4000', ws: true } } },
   preview: { port: 5174 },
   build: { target: 'chrome111', sourcemap: false, chunkSizeWarningLimit: 900 },
 });

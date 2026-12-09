@@ -62,10 +62,14 @@ export const languages: Language[] = [
   { code: 'nr', name: 'isiNdebele', tier_text: 'T4', tier_stt: 'T4', tier_tts: 'T4', enabled: false },
 ];
 
-export const langByCode = (code: string) =>
-  languages.find((l) => l.code === code) ??
-  languages.find((l) => code.startsWith(l.code)) ??
-  languages.find((l) => l.code.startsWith(`${code}-`))!;
+/** Exact code, then its base language, then any regional variant; an unknown language is unsupported (T4), never undefined. */
+export const langByCode = (code: string): Language => {
+  const base = code.split('-')[0]!;
+  return languages.find((l) => l.code === code) ??
+    languages.find((l) => l.code === base) ??
+    languages.find((l) => l.code.startsWith(`${base}-`)) ??
+    { code, name: code, tier_text: 'T4', tier_stt: 'T4', tier_tts: 'T4', enabled: false };
+};
 
 const tierRank = { T1: 1, T2: 2, T3: 3, T4: 4 } as const;
 export const worstTier = (...t: Language['tier_text'][]) =>

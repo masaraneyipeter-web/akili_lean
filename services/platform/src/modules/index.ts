@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { registerChannel } from './gw-channel';
 import { registerAudit } from './svc-audit';
+import { registerConfig } from './svc-config';
 import { registerConversation } from './svc-conversation';
 import { registerCustomer } from './svc-customer';
 import { registerIdentity } from './svc-identity';
@@ -13,6 +14,7 @@ import { registerSla } from './svc-sla';
 export function registerModules(app: FastifyInstance, opts: { workers: boolean }) {
   registerIdentity(app);
   registerAudit(app);
+  registerConfig(app);
   registerCustomer(app);
   registerConversation(app);
   registerSla();

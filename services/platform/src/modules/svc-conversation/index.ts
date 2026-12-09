@@ -109,6 +109,8 @@ export async function conversationDtos(tx: Tx, rows: any[], withMessages = true)
      group by c.id`, [ids])).rows.map((r) => [r.id, r.n])) : new Map();
   const queues = new Map((await tx.query(`select id, name from app.queue`)).rows.map((q) => [q.id, q.name]));
   const timers = await timersFor(tx, 'conversation', ids);
+  const customers = new Map<string, Awaited<ReturnType<typeof customerSummary>>>();
+  for (const cid of new Set(rows.map((r) => r.customer_id as string))) customers.set(cid, await customerSummary(tx, cid));
   return rows.map((c) => {
     const w = wi.get(c.id);
     const running = (timers.get(c.id) ?? []).filter((t) => !t.stoppedAt);
@@ -124,6 +126,7 @@ export async function conversationDtos(tx: Tx, rows: any[], withMessages = true)
       parkedUntil: w?.parked_until ? new Date(w.parked_until).getTime() : undefined,
       whatsappWindowClosesAt: c.whatsapp_window_expires_at ? new Date(c.whatsapp_window_expires_at).getTime() : undefined,
       tags: c.tags ?? [], concurrencyCost: Number(w?.concurrency_cost ?? 0.5), aiHandled: c.ai_led, assignedUserId: c.assigned_user_id,
+      customer: customers.get(c.customer_id) ?? null,
       createdAt: new Date(c.created_at).getTime(), closedAt: c.closed_at ? new Date(c.closed_at).getTime() : undefined,
     };
   });

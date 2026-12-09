@@ -1,3 +1,4 @@
+import { LIVE } from '@akili/client';
 import { agents, customerById, queues } from '@akili/testing';
 import { useNavigate } from '@tanstack/react-router';
 import {
@@ -376,9 +377,15 @@ function StepUpDialog({ open, target, onClose }: { open: boolean; target?: strin
             <option>Regulatory request</option>
           </Select>
         </Field>
-        <Field label="Re-enter your PIN" hint="Demo: any 4 digits" className="mt-3">
-          <Input type="password" inputMode="numeric" maxLength={4} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
-        </Field>
+        {LIVE ? (
+          <Field label="Re-enter your password" className="mt-3">
+            <Input type="password" autoComplete="current-password" value={pin} onChange={(e) => setPin(e.target.value)} />
+          </Field>
+        ) : (
+          <Field label="Re-enter your PIN" hint="Demo: any 4 digits" className="mt-3">
+            <Input type="password" inputMode="numeric" maxLength={4} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} />
+          </Field>
+        )}
         <p className="mt-3 flex items-center gap-1.5 text-xs text-muted">
           <Lock className="size-3.5" /> Logged to the audit trail with your name, the reason and the time.
         </p>
@@ -388,10 +395,10 @@ function StepUpDialog({ open, target, onClose }: { open: boolean; target?: strin
           </Button>
           <Button
             variant="primary"
-            disabled={!reason || pin.length < 4}
+            disabled={!reason || (LIVE ? pin.length < 1 : pin.length < 4)}
             onClick={() => {
-              reveal(fieldKey);
-              toast(`${label} revealed for 60 s`, { body: 'Audit record written.' });
+              reveal(fieldKey, reason, pin);
+              if (!LIVE) toast(`${label} revealed for 60 s`, { body: 'Audit record written.' });
               onClose();
             }}
           >

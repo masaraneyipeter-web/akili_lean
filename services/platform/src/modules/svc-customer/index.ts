@@ -2,8 +2,9 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { withTenant, type TenantContext, type Tx } from '../../lib/db';
 import { emit } from '../../lib/events';
-import { notFound, unprocessable } from '../../lib/errors';
-import { ctxOf, parse, requireUser } from '../../lib/http';
+import { ApiError, notFound, unprocessable } from '../../lib/errors';
+import { verifyPassword } from '../../lib/crypto';
+import { ctxOf, parse, rateLimit, requireUser } from '../../lib/http';
 import { audit } from '../svc-audit';
 
 export type IdentityKind = 'email' | 'phone' | 'whatsapp' | 'web_visitor';
@@ -71,7 +72,7 @@ export async function customerSummary(tx: Tx, customerId: string) {
   };
 }
 
-const Reveal = z.object({ kind: z.enum(['email', 'phone', 'whatsapp']), reason: z.string().min(5).max(300) });
+const Reveal = z.object({ kind: z.enum(['email', 'phone', 'whatsapp']), reason: z.string().min(5).max(300), password: z.string().min(1).max(200) });
 const Consent = z.object({ purpose: z.string().min(2).max(60), granted: z.boolean(), mechanism: z.string().min(2).max(60), evidence: z.record(z.unknown()).default({}) });
 const Patch = z.object({ name: z.string().max(120).optional(), segment: z.string().max(60).optional(), vip: z.boolean().optional(), language: z.string().max(20).optional() });
 
@@ -111,6 +112,10 @@ export function registerCustomer(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const body = parse(Reveal, req.body);
     const ctx = ctxOf(req, p);
+    if (!rateLimit(`reveal:${p.userId}`, 10)) throw new ApiError(429, 'rate_limited', 'Too many reveals. Wait a minute.');
+    // Step-up: the agent re-enters their password for every reveal.
+    const own = await withTenant({ tenantId: p.tenantId, orgIds: [p.homeOrg] }, (tx) => tx.query(`select password_hash from app.app_user where id = $1`, [p.userId]));
+    if (!(await verifyPassword(body.password, own.rows[0]?.password_hash ?? null))) throw new ApiError(403, 'step_up_failed', 'That password is not right.');
     return withTenant(ctx, async (tx) => {
       const r = await tx.query(`select i.value, c.organization_id from app.customer_identity i join app.customer c on c.id = i.customer_id
                                 where i.customer_id = $1 and i.kind = $2 limit 1`, [id, body.kind]);
