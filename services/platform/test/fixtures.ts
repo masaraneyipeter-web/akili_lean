@@ -93,3 +93,30 @@ export async function seedTenant(c: pg.Client, slug = `t-${randomUUID().slice(0,
   const { rows } = await c.query(`insert into platform.tenant (slug, name) values ($1, $1) returning id`, [slug]);
   return rows[0].id as string;
 }
+
+/**
+ * Runs every consumer over one tenant's new outbox events, then its due jobs, until nothing is left
+ * (the worker is off in tests). `seen` carries the events already handled between calls.
+ */
+export async function drain(c: pg.Client, tenantId: string, seen: Set<string>, opts: { skip?: string[]; allJobs?: boolean } = {}) {
+  const { handlersFor } = await import('../src/lib/events');
+  const { jobHandler } = await import('../src/lib/jobs');
+  for (let round = 0; round < 10; round++) {
+    let work = 0;
+    const events = (await c.query(`select * from app.outbox where tenant_id = $1 order by id`, [tenantId])).rows.filter((r) => !seen.has(r.id));
+    for (const r of events) {
+      seen.add(r.id);
+      work++;
+      const e = { id: r.id, tenantId: r.tenant_id, organizationId: r.organization_id, type: r.type, source: r.source, subject: r.subject, data: r.data, time: '' };
+      for (const h of handlersFor(r.type)) if (!opts.skip?.includes(h.name)) await h.fn(e as never);
+    }
+    const jobs = (await c.query(`select * from app.job where tenant_id = $1 and done_at is null ${opts.allJobs ? '' : 'and run_at <= now()'} order by run_at, id`, [tenantId])).rows;
+    for (const j of jobs) {
+      work++;
+      const fn = jobHandler(j.kind);
+      if (fn) await fn({ id: j.id, tenantId: j.tenant_id, organizationId: j.organization_id, kind: j.kind, payload: j.payload, attempts: j.attempts });
+      await c.query(`update app.job set done_at = now() where id = $1`, [j.id]);
+    }
+    if (!work) return;
+  }
+}

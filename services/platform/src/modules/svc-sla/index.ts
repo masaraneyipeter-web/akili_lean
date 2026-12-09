@@ -3,7 +3,7 @@ import type { TenantContext, Tx } from '../../lib/db';
 import { enqueue, handleJob } from '../../lib/jobs';
 import { withTenant } from '../../lib/db';
 
-export type SlaKind = 'first_response' | 'next_response' | 'resolution';
+export type SlaKind = 'first_response' | 'next_response' | 'resolution' | 'customer_waiting';
 export type SubjectType = 'ticket' | 'conversation';
 
 export interface TimerRow {
@@ -42,10 +42,13 @@ export async function stopTimers(tx: Tx, subjectType: SubjectType, subjectId: st
                   where subject_type = $1 and subject_id = $2 and kind = any($3) and stopped_at is null`, [subjectType, subjectId, kinds]);
 }
 
-export async function pauseTimers(tx: Tx, ctx: TenantContext, subjectType: SubjectType, subjectId: string, reason: string) {
+export async function pauseTimers(tx: Tx, ctx: TenantContext, subjectType: SubjectType, subjectId: string, reason: string,
+  kinds: SlaKind[] = ['first_response', 'next_response', 'resolution']) {
+  // Customer waiting time never pauses (Annex A §A.11.4).
   const { rows } = await tx.query(`update app.sla_timer set paused_at = now(), pause_reason = $3
-    where subject_type = $1 and subject_id = $2 and stopped_at is null and paused_at is null returning id, organization_id`,
-    [subjectType, subjectId, reason]);
+    where subject_type = $1 and subject_id = $2 and stopped_at is null and paused_at is null and kind = any($4) and kind <> 'customer_waiting'
+    returning id, organization_id`,
+    [subjectType, subjectId, reason, kinds]);
   for (const r of rows)
     await emit(tx, ctx, { type: 'akili.sla.timer.paused', source: 'svc-sla', subject: r.id, organizationId: r.organization_id,
       data: { timerId: r.id, subjectType, subjectId, reason } });
@@ -67,7 +70,8 @@ export function elapsedMs(t: TimerRow, now = Date.now()) {
 /** The shape the front ends already render (SlaClock in @akili/testing). */
 export function timerDto(t: TimerRow) {
   return {
-    id: t.id, kind: t.kind, policy: t.policy_name ?? 'Default', startedAt: t.started_at.getTime(), targetMs: Number(t.target_ms),
+    // startedAt is the effective start (shifted by time spent paused), which is how the front ends count down.
+    id: t.id, kind: t.kind, policy: t.policy_name ?? 'Default', startedAt: t.started_at.getTime() + Number(t.paused_ms), targetMs: Number(t.target_ms),
     pausedMs: Number(t.paused_ms), pausedAt: t.paused_at?.getTime(), pauseReason: t.pause_reason ?? undefined,
     stoppedAt: t.stopped_at?.getTime(), breachedAt: t.breached_at?.getTime(),
   };
@@ -79,6 +83,52 @@ export async function timersFor(tx: Tx, subjectType: SubjectType, subjectIds: st
   const m = new Map<string, ReturnType<typeof timerDto>[]>();
   for (const r of rows) m.set(r.subject_id, [...(m.get(r.subject_id) ?? []), timerDto(r)]);
   return m;
+}
+
+/** Policy arithmetic: per-priority targets from the policy, else the base target scaled by priority. */
+export interface PolicyRow { id: string; name: string; first_response_s: number | null; next_response_s: number | null; resolution_s: number | null; targets: any }
+const SCALE: Record<string, number> = { urgent: 0.25, high: 0.5, normal: 1, low: 2 };
+export function policyTargets(p: PolicyRow | null, priority: string) {
+  const t = p?.targets?.[priority] ?? {};
+  const k = SCALE[priority] ?? 1;
+  return {
+    first_response: (t.first_response_s ?? Math.round((p?.first_response_s ?? 3600) * k)) * 1000,
+    next_response: (t.next_response_s ?? Math.round((p?.next_response_s ?? 4 * 3600) * k)) * 1000,
+    resolution: (t.resolution_s ?? Math.round((p?.resolution_s ?? 86400) * k)) * 1000,
+  };
+}
+
+/** The SLA policy bound to a queue (the queue's own, else none: defaults apply). */
+export async function policyForQueue(tx: Tx, queueId: string | null): Promise<PolicyRow | null> {
+  if (!queueId) return null;
+  return (await tx.query(`select s.* from app.queue q join app.sla_policy s on s.id = q.sla_policy_id where q.id = $1`, [queueId])).rows[0] ?? null;
+}
+
+/**
+ * Recalculation on a priority or policy change (A.11.5): the new target is measured from the original
+ * start; a target already exceeded breaches at once; a stopped or breached timer never changes.
+ */
+export async function retargetTimers(tx: Tx, ctx: TenantContext, subjectType: SubjectType, subjectId: string, targets: Partial<Record<SlaKind, number>>) {
+  const { rows } = await tx.query<TimerRow>(`select * from app.sla_timer where subject_type = $1 and subject_id = $2 and stopped_at is null and breached_at is null for update`,
+    [subjectType, subjectId]);
+  const changed: { kind: SlaKind; before: number; after: number }[] = [];
+  for (const t of rows) {
+    const want = targets[t.kind];
+    if (want === undefined || want === Number(t.target_ms)) continue;
+    const el = elapsedMs(t);
+    // A decrease never causes a retrospective breach with no chance to act: floor at now + 5 minutes.
+    const target = want < Number(t.target_ms) ? Math.max(want, el + 5 * 60_000) : want;
+    await tx.query(`update app.sla_timer set target_ms = $2, warned_at = null where id = $1`, [t.id, target]);
+    changed.push({ kind: t.kind, before: Number(t.target_ms), after: target });
+    if (!t.paused_at) await scheduleChecks(tx, ctx, t.organization_id, t.id, target, el);
+  }
+  return changed;
+}
+
+/** Whether a clock of this kind exists for the subject (running only, by default). */
+export async function hasTimer(tx: Tx, subjectType: SubjectType, subjectId: string, kind: SlaKind, running = true) {
+  return !!(await tx.query(`select 1 from app.sla_timer where subject_type = $1 and subject_id = $2 and kind = $3 ${running ? 'and stopped_at is null' : ''} limit 1`,
+    [subjectType, subjectId, kind])).rows[0];
 }
 
 export function registerSla() {

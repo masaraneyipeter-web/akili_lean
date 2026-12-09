@@ -18,6 +18,7 @@ import {
   type Conversation,
   type Customer,
   type Message,
+  type Ticket,
 } from '@akili/testing';
 import { toast } from '@akili/ui';
 import { useDesk } from './store';
@@ -80,6 +81,22 @@ function adaptConversation(s: ServerConversation): Conversation | null {
   if (s.convState === 'closed' || s.state === 'done' || s.state === 'abandoned') return null;
   const { customer: _c, convState: _s, assignedUserId: _a, ...rest } = s;
   return { ...rest, messages: (s.messages as unknown as ServerMessage[]).map(adaptMessage), state: s.state as Conversation['state'], workItemId: s.workItemId ?? '', sentiment: s.sentiment ?? [], compliance: s.compliance ?? [], tags: s.tags ?? [] };
+}
+
+type ServerTicket = Omit<Ticket, 'status'> & { status: string; customer: ServerCustomer | null; assigneeUserId?: string };
+
+function adaptTicket(t: ServerTicket): Ticket {
+  upsertCustomer(t.customer);
+  const { customer: _c, assigneeUserId: _a, ...rest } = t;
+  return { ...rest, status: t.status as Ticket['status'] };
+}
+
+/** Keeps the store's ticket list and the conversation → ticket link in step with the server's copy. */
+function upsertTicket(t: Ticket) {
+  set((s) => ({
+    tickets: s.tickets.some((x) => x.id === t.id) ? s.tickets.map((x) => (x.id === t.id ? t : x)) : [t, ...s.tickets],
+    conversations: t.conversationId ? s.conversations.map((c) => (c.id === t.conversationId ? { ...c, ticketId: t.id } : c)) : s.conversations,
+  }));
 }
 
 const set = useDesk.setState;
@@ -205,6 +222,30 @@ function installActions() {
 
     simulateHandover: () => toast('Not available in live mode', { body: 'Handovers come from real customers here.' }),
     ingest: () => {},
+
+    createTicket: (convId, subject, priority) => {
+      api<ServerTicket>('POST', '/v1/tickets', { conversationId: convId, subject, priority, assignToMe: true }, { idempotencyKey: crypto.randomUUID() })
+        .then((t) => {
+          const ticket = adaptTicket(t);
+          upsertTicket(ticket);
+          toast(`Ticket #${ticket.number} created`, { tone: 'good', body: 'First response and resolution clocks are running.' });
+        })
+        .catch(fail('Couldn’t create the ticket'));
+      return null;
+    },
+
+    setTicketStatus: (ticketId, status, reason) => {
+      const pending = status.startsWith('pending');
+      api<ServerTicket>('POST', `/v1/tickets/${ticketId}/status`, { status, ...(pending ? { pendingReason: reason } : { reason }) })
+        .then((t) => upsertTicket(adaptTicket(t)))
+        .catch(fail('Status not changed'));
+    },
+
+    addTicketEvent: (ticketId, kind, text) => {
+      api<ServerTicket>('POST', `/v1/tickets/${ticketId}/comments`, { text, internal: kind === 'internal' }, { idempotencyKey: crypto.randomUUID() })
+        .then((t) => upsertTicket(adaptTicket(t)))
+        .catch(fail(kind === 'internal' ? 'Comment not added' : 'Reply not sent'));
+    },
   });
 }
 
@@ -231,6 +272,10 @@ function onFrame(f: { type: string; [k: string]: any }) {
           return { ...c, messages, unread: fromCustomer && s.activeId !== c.id ? c.unread + 1 : c.unread, waitingSince: fromCustomer ? (c.waitingSince ?? m.at) : c.waitingSince };
         }),
       }));
+      return;
+    }
+    case 'ticket': {
+      upsertTicket(adaptTicket(f.ticket as ServerTicket));
       return;
     }
     case 'message.status': {
@@ -274,13 +319,15 @@ export async function startLive(): Promise<Me> {
   articles.splice(0);
   tickets.splice(0);
 
-  const [convs, canned, disps, state, kb] = await Promise.all([
+  const [convs, canned, disps, state, kb, tks] = await Promise.all([
     api<{ items: ServerConversation[] }>('GET', '/v1/conversations?scope=mine'),
     api<{ items: { id: string; shortcut: string; title: string; text: string; scope: 'tenant' | 'organization' }[] }>('GET', '/v1/canned-responses'),
     api<{ items: { id: string; label: string; children: { id: string; label: string }[] }[] }>('GET', '/v1/dispositions'),
     api<{ state: string; reason: string | null; pendingState: string | null; since: string }>('GET', '/v1/me/state'),
     api<{ items: ServerArticle[] }>('GET', '/v1/kb/articles'),
+    api<{ items: ServerTicket[] }>('GET', '/v1/tickets?scope=all&status=any&limit=300'),
   ]);
+  const ticketList = tks.items.map(adaptTicket);
   articles.splice(0, articles.length, ...kb.items.filter((a) => a.status === 'published').map(adaptArticle));
   cannedResponses.splice(0, cannedResponses.length, ...canned.items);
   dispositions.splice(0, dispositions.length, ...disps.items);
@@ -293,8 +340,8 @@ export async function startLive(): Promise<Me> {
     stateSince: new Date(state.since).getTime(),
     stateReason: state.reason ?? undefined,
     pendingState: state.pendingState ? { state: state.pendingState as never, reason: state.reason ?? '' } : undefined,
-    conversations,
-    tickets: [],
+    conversations: conversations.map((c) => ({ ...c, ticketId: ticketList.find((t) => t.conversationId === c.id)?.id ?? c.ticketId })),
+    tickets: ticketList,
     activeId: conversations.find((c) => c.state === 'active')?.id ?? null,
     drafts: {}, notes: {}, queued: [],
   }));

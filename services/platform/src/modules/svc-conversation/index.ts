@@ -282,3 +282,13 @@ export async function conversationByExternalIds(tx: Tx, organizationId: string, 
 export async function lastInbound(tx: Tx, conversationId: string) {
   return (await tx.query(`select * from app.message where conversation_id = $1 and role = 'customer' and external_id is not null order by created_at desc limit 1`, [conversationId])).rows[0] ?? null;
 }
+
+/** One conversation row (for modules that link to conversations, such as svc-ticket). */
+export async function getConversation(tx: Tx, conversationId: string) {
+  return (await tx.query(`select * from app.conversation where id = $1`, [conversationId])).rows[0] ?? null;
+}
+
+/** A conversation's customer-visible messages, oldest first (a ticket's public timeline). */
+export async function publicMessages(tx: Tx, conversationId: string) {
+  return (await tx.query(`select * from app.message where conversation_id = $1 and kind in ('text', 'template') order by created_at, id`, [conversationId])).rows;
+}

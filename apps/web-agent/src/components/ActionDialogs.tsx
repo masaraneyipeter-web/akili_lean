@@ -308,7 +308,7 @@ function TicketDialog({ open, id, onClose }: P) {
             disabled={!subject.trim()}
             onClick={() => {
               const t = create(conv.id, subject, priority);
-              toast(`Ticket #${t.number} created`, { tone: 'good', body: 'Resolution SLA running.' });
+              if (t) toast(`Ticket #${t.number} created`, { tone: 'good', body: 'Resolution SLA running.' });
               onClose();
               void nav;
             }}

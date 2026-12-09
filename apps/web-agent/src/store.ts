@@ -80,7 +80,8 @@ interface State {
   toggleHandover: (id: string, open?: boolean) => void;
   markReviewed: (id: string) => void;
   setDegradation: (l: Degradation) => void;
-  createTicket: (convId: string, subject: string, priority: Ticket['priority']) => Ticket;
+  /** Demo: returns the new ticket. Live: returns null and reports through a toast once the server has it. */
+  createTicket: (convId: string, subject: string, priority: Ticket['priority']) => Ticket | null;
   setTicketStatus: (ticketId: string, status: TicketStatus, reason?: string) => void;
   addTicketEvent: (ticketId: string, kind: 'public' | 'internal', text: string) => void;
   reveal: (key: string, reason?: string, secret?: string) => void;

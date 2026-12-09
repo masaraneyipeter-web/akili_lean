@@ -15,6 +15,7 @@ import { registerPresence } from './svc-presence';
 import { registerRealtime } from './svc-realtime';
 import { registerRouting, startRouter } from './svc-routing';
 import { registerSla } from './svc-sla';
+import { registerTickets } from './svc-ticket';
 
 /** Every module's routes and event consumers. One line per canonical service (Part 0 §0.5). */
 export function registerModules(app: FastifyInstance, opts: { workers: boolean }) {
@@ -32,6 +33,7 @@ export function registerModules(app: FastifyInstance, opts: { workers: boolean }
   registerEmail(app);
   registerConnections(app);
   registerKnowledge(app);
+  registerTickets(app, app.log);
   registerAiops(app);
   registerAiOrchestrator(app.log);
   if (opts.workers) {
