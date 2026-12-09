@@ -34,7 +34,7 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
     const origin = req.headers.origin;
     if (req.url.startsWith('/v1/widget') || (origin && config.corsOrigins.includes(origin))) {
       reply.header('access-control-allow-origin', origin ?? '*').header('vary', 'origin')
-        .header('access-control-allow-headers', 'content-type, authorization, idempotency-key')
+        .header('access-control-allow-headers', 'content-type, authorization, idempotency-key, x-akili-visitor, x-akili-client, x-akili-org')
         .header('access-control-allow-methods', 'GET, POST, OPTIONS');
       if (req.method === 'OPTIONS') return reply.code(204).send();
     }
@@ -67,7 +67,7 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
     }
   });
 
-  registerModules(app);
+  registerModules(app, { workers: opts.workers ?? config.workers });
 
   let worker: Worker | undefined;
   if (opts.workers ?? config.workers) {

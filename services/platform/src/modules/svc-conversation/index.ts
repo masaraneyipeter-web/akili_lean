@@ -1,0 +1,240 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { withTenant, type TenantContext, type Tx } from '../../lib/db';
+import { badRequest, conflict, notFound, unprocessable } from '../../lib/errors';
+import { emit } from '../../lib/events';
+import { ctxOf, idempotent, parse, requireUser } from '../../lib/http';
+import { audit } from '../svc-audit';
+import { customerSummary } from '../svc-customer';
+import { stopTimers, timersFor, startTimer } from '../svc-sla';
+
+export type Channel = 'web_chat' | 'whatsapp' | 'email';
+export type MessageRole = 'customer' | 'ai_agent' | 'human_agent' | 'system';
+export type MessageKind = 'text' | 'note' | 'template' | 'disclosure' | 'transition' | 'handover_marker' | 'tool';
+
+export interface NewConversation {
+  organizationId: string;
+  customerId: string;
+  channel: Channel;
+  connectionId?: string | null;
+  externalThreadId?: string | null;
+  subject?: string | null;
+  queueId?: string | null;
+  aiLed: boolean;
+  language?: string | null;
+}
+
+export async function createConversation(tx: Tx, ctx: TenantContext, c: NewConversation) {
+  const { rows } = await tx.query(
+    `insert into app.conversation (tenant_id, organization_id, customer_id, channel, channel_connection_id, external_thread_id, subject, queue_id, ai_led, language)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,
+    [ctx.tenantId, c.organizationId, c.customerId, c.channel, c.connectionId ?? null, c.externalThreadId ?? null, c.subject ?? null,
+      c.queueId ?? null, c.aiLed, c.language ?? null]);
+  await emit(tx, ctx, { type: 'akili.conversation.conversation.created', source: 'svc-conversation', subject: rows[0].id,
+    organizationId: c.organizationId, data: { conversationId: rows[0].id, channel: c.channel, customerId: c.customerId, aiLed: c.aiLed } });
+  return rows[0];
+}
+
+export interface NewMessage {
+  conversationId: string;
+  role: MessageRole;
+  kind?: MessageKind;
+  body: string;
+  authorUserId?: string | null;
+  authorName?: string | null;
+  confidence?: number | null;
+  citations?: unknown[] | null;
+  attachments?: unknown[] | null;
+  model?: string | null;
+  promptVersion?: string | null;
+  externalId?: string | null;
+  status?: 'queued' | 'sent' | 'delivered' | 'read' | 'failed';
+}
+
+/**
+ * Appends a message. Customer messages emit message.received; everything else emits message.sent, with
+ * `internal: true` for notes so gw-channel never delivers them. Returns null for a duplicate external id.
+ */
+export async function addMessage(tx: Tx, ctx: TenantContext, m: NewMessage) {
+  const conv = (await tx.query(`select id, organization_id, channel, state from app.conversation where id = $1`, [m.conversationId])).rows[0];
+  if (!conv) throw notFound('Conversation');
+  const { rows } = await tx.query(
+    `insert into app.message (tenant_id, organization_id, conversation_id, role, kind, body, author_user_id, author_name, confidence,
+       citations, attachments, model, prompt_version, external_id, status)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+     on conflict (conversation_id, external_id) where external_id is not null do nothing returning *`,
+    [ctx.tenantId, conv.organization_id, m.conversationId, m.role, m.kind ?? 'text', m.body, m.authorUserId ?? null, m.authorName ?? null,
+      m.confidence ?? null, m.citations ? JSON.stringify(m.citations) : null, m.attachments ? JSON.stringify(m.attachments) : null,
+      m.model ?? null, m.promptVersion ?? null, m.externalId ?? null, m.status ?? 'sent']);
+  if (!rows[0]) return null;
+  const msg = rows[0];
+  if (m.role === 'customer') {
+    await tx.query(`update app.conversation set last_customer_message_at = now(),
+                      whatsapp_window_expires_at = case when channel = 'whatsapp' then now() + interval '24 hours' else whatsapp_window_expires_at end,
+                      state = 'open', closed_at = null where id = $1`, [m.conversationId]);
+  } else {
+    await tx.query(`update app.conversation set updated_at = now() where id = $1`, [m.conversationId]);
+  }
+  await emit(tx, ctx, {
+    type: m.role === 'customer' ? 'akili.conversation.message.received' : 'akili.conversation.message.sent',
+    source: 'svc-conversation', subject: msg.id, organizationId: conv.organization_id,
+    data: { conversationId: m.conversationId, messageId: msg.id, channel: conv.channel, role: m.role, kind: msg.kind, internal: msg.kind === 'note' },
+  });
+  return msg;
+}
+
+export function messageDto(m: any) {
+  return {
+    id: m.id, role: m.role, author: m.author_name ?? undefined, text: m.body, at: new Date(m.created_at).getTime(),
+    kind: m.kind === 'text' ? undefined : m.kind, internal: m.kind === 'note' || undefined,
+    confidence: m.confidence == null ? undefined : Number(m.confidence), citations: m.citations ?? undefined,
+    attachments: m.attachments ?? undefined, model: m.model ?? undefined, promptVersion: m.prompt_version ?? undefined, status: m.status,
+  };
+}
+
+/** Conversation in the shape web-agent renders (Conversation in @akili/testing/domain). */
+export async function conversationDtos(tx: Tx, rows: any[], withMessages = true) {
+  const ids = rows.map((r) => r.id);
+  const items = ids.length ? (await tx.query(
+    `select distinct on (conversation_id) * from app.work_item where conversation_id = any($1) order by conversation_id, created_at desc`, [ids])).rows : [];
+  const wi = new Map(items.map((w) => [w.conversation_id, w]));
+  const msgs = new Map<string, any[]>();
+  if (withMessages && ids.length) {
+    for (const m of (await tx.query(`select * from app.message where conversation_id = any($1) order by created_at`, [ids])).rows)
+      msgs.set(m.conversation_id, [...(msgs.get(m.conversation_id) ?? []), m]);
+  }
+  const unread = ids.length ? new Map((await tx.query(
+    `select c.id, count(m.*)::int as n from app.conversation c join app.message m on m.conversation_id = c.id and m.role = 'customer'
+     where c.id = any($1) and m.created_at > coalesce((select max(created_at) from app.message x where x.conversation_id = c.id and x.role = 'human_agent'), c.created_at)
+     group by c.id`, [ids])).rows.map((r) => [r.id, r.n])) : new Map();
+  const queues = new Map((await tx.query(`select id, name from app.queue`)).rows.map((q) => [q.id, q.name]));
+  const timers = await timersFor(tx, 'conversation', ids);
+  return rows.map((c) => {
+    const w = wi.get(c.id);
+    const running = (timers.get(c.id) ?? []).filter((t) => !t.stoppedAt);
+    return {
+      id: c.id, workItemId: w?.id ?? null, channel: c.channel, customerId: c.customer_id, organizationId: c.organization_id,
+      queue: queues.get(c.queue_id) ?? '—', queueId: c.queue_id, subject: c.subject ?? undefined,
+      state: w ? w.state : c.state === 'closed' ? 'done' : 'pending', convState: c.state,
+      priority: w?.priority ?? 50, language: c.language ?? 'en', messages: (msgs.get(c.id) ?? []).map(messageDto),
+      handover: c.handover ?? undefined, sla: running[0], sentiment: (c.sentiment ?? []).map(Number), compliance: c.compliance_flags ?? [],
+      unread: unread.get(c.id) ?? 0, waitingSince: c.last_customer_message_at && (unread.get(c.id) ?? 0) > 0 ? new Date(c.last_customer_message_at).getTime() : undefined,
+      offeredAt: w?.offered_at ? new Date(w.offered_at).getTime() : undefined,
+      offerTimeoutMs: w?.offer_expires_at && w?.offered_at ? new Date(w.offer_expires_at).getTime() - new Date(w.offered_at).getTime() : undefined,
+      parkedUntil: w?.parked_until ? new Date(w.parked_until).getTime() : undefined,
+      whatsappWindowClosesAt: c.whatsapp_window_expires_at ? new Date(c.whatsapp_window_expires_at).getTime() : undefined,
+      tags: c.tags ?? [], concurrencyCost: Number(w?.concurrency_cost ?? 0.5), aiHandled: c.ai_led, assignedUserId: c.assigned_user_id,
+      createdAt: new Date(c.created_at).getTime(), closedAt: c.closed_at ? new Date(c.closed_at).getTime() : undefined,
+    };
+  });
+}
+
+const Send = z.object({ text: z.string().min(1).max(8000), internal: z.boolean().default(false), template: z.string().max(100).optional() });
+const Close = z.object({ dispositionCode: z.string().min(1).max(60), note: z.string().max(4000).default('') });
+const Tags = z.object({ tags: z.array(z.string().min(1).max(40)).max(20) });
+
+export function registerConversation(app: FastifyInstance) {
+  /** scope=mine: offered to or assigned to me. scope=open (supervisor): every open conversation in scope. */
+  app.get('/v1/conversations', async (req) => {
+    const p = requireUser(req);
+    const q = req.query as { scope?: 'mine' | 'open' | 'ai'; limit?: string };
+    const scope = q.scope ?? 'mine';
+    if (scope !== 'mine') requireUser(req, 'supervisor');
+    return withTenant(ctxOf(req, p), async (tx) => {
+      const { rows } = await tx.query(
+        scope === 'mine'
+          ? `select c.* from app.conversation c where c.state = 'open' and (c.assigned_user_id = $1 or exists
+               (select 1 from app.work_item w where w.conversation_id = c.id and w.state = 'offered' and w.offered_to = $1))
+             order by c.updated_at desc limit 100`
+          : scope === 'ai'
+            ? `select c.* from app.conversation c where c.state = 'open' and c.ai_led and $1::uuid is not null order by c.updated_at desc limit 200`
+            : `select c.* from app.conversation c where c.state = 'open' and $1::uuid is not null order by c.updated_at desc limit 200`,
+        [p.userId]);
+      return { items: await conversationDtos(tx, rows, scope === 'mine') };
+    });
+  });
+
+  app.get('/v1/conversations/:id', async (req) => {
+    const p = requireUser(req);
+    const { id } = req.params as { id: string };
+    return withTenant(ctxOf(req, p), async (tx) => {
+      const c = (await tx.query(`select * from app.conversation where id = $1`, [id])).rows[0];
+      if (!c) throw notFound('Conversation');
+      const [dto] = await conversationDtos(tx, [c]);
+      return { ...dto, customer: await customerSummary(tx, c.customer_id) };
+    });
+  });
+
+  app.post('/v1/conversations/:id/messages', async (req, reply) => {
+    const p = requireUser(req);
+    const { id } = req.params as { id: string };
+    const body = parse(Send, req.body);
+    const ctx = ctxOf(req, p);
+    const c = await withTenant(ctx, (tx) => tx.query(`select organization_id from app.conversation where id = $1`, [id]));
+    if (!c.rows[0]) throw notFound('Conversation');
+    return idempotent(req, reply, ctx, c.rows[0].organization_id, () => withTenant(ctx, async (tx) => {
+      const conv = (await tx.query(`select * from app.conversation where id = $1 for update`, [id])).rows[0];
+      if (conv.state !== 'open' && !body.internal) throw conflict('This conversation is closed');
+      if (!body.internal && conv.assigned_user_id !== p.userId && p.role === 'agent') throw conflict('This conversation is not assigned to you');
+      if (!body.internal && conv.channel === 'whatsapp' && !body.template &&
+          (!conv.whatsapp_window_expires_at || new Date(conv.whatsapp_window_expires_at) < new Date()))
+        throw unprocessable('whatsapp_window_closed', 'The 24-hour WhatsApp window has closed. Send an approved template instead.');
+      if (/\{\{[^}]+\}\}/.test(body.text)) throw badRequest('Fill in every {{placeholder}} before sending');
+      const first = p.name.split(' ')[0];
+      const msg = await addMessage(tx, ctx, {
+        conversationId: id, role: 'human_agent', kind: body.internal ? 'note' : body.template ? 'template' : 'text', body: body.text,
+        authorUserId: p.userId, authorName: `${first} ${p.name.split(' ')[1]?.[0] ?? ''}.`.replace(' .', ''),
+        status: body.internal ? 'sent' : conv.channel === 'web_chat' ? 'delivered' : 'queued',
+      });
+      if (!body.internal) {
+        await stopTimers(tx, 'conversation', id, ['first_response', 'next_response']);
+        await tx.query(`update app.conversation set ai_led = false where id = $1`, [id]);
+      }
+      return { status: 201, body: messageDto(msg) };
+    }));
+  });
+
+  app.post('/v1/conversations/:id/tags', async (req) => {
+    const p = requireUser(req);
+    const { id } = req.params as { id: string };
+    const body = parse(Tags, req.body);
+    return withTenant(ctxOf(req, p), async (tx) => {
+      const r = await tx.query(`update app.conversation set tags = $2 where id = $1 returning id`, [id, body.tags]);
+      if (!r.rows[0]) throw notFound('Conversation');
+      return { tags: body.tags };
+    });
+  });
+
+  /** Wrap-up: disposition and note, then the conversation and its work item close. */
+  app.post('/v1/conversations/:id/close', async (req) => {
+    const p = requireUser(req);
+    const { id } = req.params as { id: string };
+    const body = parse(Close, req.body);
+    const ctx = ctxOf(req, p);
+    return withTenant(ctx, async (tx) => {
+      const conv = (await tx.query(`select * from app.conversation where id = $1 for update`, [id])).rows[0];
+      if (!conv) throw notFound('Conversation');
+      if (conv.state === 'closed') return { ok: true, alreadyClosed: true };
+      await closeConversation(tx, ctx, conv, { by: 'agent', dispositionCode: body.dispositionCode, note: body.note });
+      await audit(tx, ctx, { organizationId: conv.organization_id, action: 'conversation.closed', objectType: 'conversation', objectId: id,
+        after: { dispositionCode: body.dispositionCode } });
+      return { ok: true };
+    });
+  });
+}
+
+/** Closes a conversation, its work item and its clocks, and emits conversation.closed. */
+export async function closeConversation(tx: Tx, ctx: TenantContext, conv: any, o: { by: 'agent' | 'customer' | 'ai' | 'system'; dispositionCode?: string; note?: string }) {
+  await tx.query(`update app.conversation set state = 'closed', closed_at = now(), disposition_code = coalesce($2, disposition_code),
+                    wrap_note = coalesce($3, wrap_note) where id = $1`, [conv.id, o.dispositionCode ?? null, o.note ?? null]);
+  await tx.query(`update app.work_item set state = 'done', closed_at = now() where conversation_id = $1 and state not in ('done', 'abandoned')`, [conv.id]);
+  await stopTimers(tx, 'conversation', conv.id, ['first_response', 'next_response', 'resolution']);
+  await emit(tx, ctx, { type: 'akili.conversation.conversation.closed', source: 'svc-conversation', subject: conv.id, organizationId: conv.organization_id,
+    data: { conversationId: conv.id, by: o.by, dispositionCode: o.dispositionCode ?? null, aiLed: conv.ai_led, assignedUserId: conv.assigned_user_id } });
+}
+
+/** Starts the customer-waiting clock used by the desktop (next response while a human holds the conversation). */
+export async function startNextResponseClock(tx: Tx, ctx: TenantContext, conv: any, targetMs = 120_000) {
+  await startTimer(tx, ctx, { organizationId: conv.organization_id, subjectType: 'conversation', subjectId: conv.id, kind: 'next_response',
+    targetMs, policyName: 'Chat next response' });
+}

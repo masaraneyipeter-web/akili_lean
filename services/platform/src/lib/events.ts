@@ -41,7 +41,8 @@ const handlers = new Map<string, { name: string; fn: Handler }[]>();
 
 /** Subscribes an in-process consumer. Consumers must be idempotent on e.id. Use '*' for every type. */
 export function on(type: EventType | '*', name: string, fn: Handler) {
-  handlers.set(type, [...(handlers.get(type) ?? []), { name, fn }]);
+  // Registering the same name again replaces it (an app built twice in one process does not double-deliver).
+  handlers.set(type, [...(handlers.get(type) ?? []).filter((h) => h.name !== name), { name, fn }]);
 }
 
 export function handlersFor(type: string) {
