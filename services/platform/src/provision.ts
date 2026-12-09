@@ -18,6 +18,8 @@ import { newToken } from './lib/crypto';
 
 export interface ProvisionInput {
   slug: string; name: string; adminEmail: string; adminName: string; brand?: string; timezone?: string; color?: string; plan?: string;
+  /** Email domains the operator has verified this tenant controls (it may then connect addresses on them). */
+  emailDomains?: string[];
 }
 
 const DISPOSITIONS = [
@@ -35,7 +37,8 @@ export async function provision(ownerUrl: string, i: ProvisionInput) {
     await c.query('begin');
     if ((await c.query(`select 1 from platform.tenant where slug = $1`, [i.slug])).rows[0]) throw new Error(`tenant ${i.slug} already exists`);
     if ((await c.query(`select 1 from app.app_user where lower(email) = lower($1)`, [i.adminEmail])).rows[0]) throw new Error('that admin email already has an account');
-    const tenantId = (await c.query(`insert into platform.tenant (slug, name, plan) values ($1, $2, $3) returning id`, [i.slug, i.name, i.plan ?? 'growth'])).rows[0].id as string;
+    const tenantId = (await c.query(`insert into platform.tenant (slug, name, plan, email_domains) values ($1, $2, $3, $4) returning id`,
+      [i.slug, i.name, i.plan ?? 'growth', (i.emailDomains ?? []).map((d) => d.trim().toLowerCase()).filter(Boolean)])).rows[0].id as string;
 
     const org = async (name: string, slug: string, root: boolean) => {
       const id = (await c.query(`select gen_random_uuid() as id`)).rows[0].id as string;
@@ -93,12 +96,13 @@ if (process.argv[1]?.endsWith('provision.ts') || process.argv[1]?.endsWith('prov
   const { values: v } = parseArgs({ options: {
     slug: { type: 'string' }, name: { type: 'string' }, 'admin-email': { type: 'string' }, 'admin-name': { type: 'string' },
     brand: { type: 'string' }, timezone: { type: 'string' }, color: { type: 'string' }, plan: { type: 'string' },
+    'email-domain': { type: 'string', multiple: true },
   } });
   if (!v.slug || !v.name || !v['admin-email'] || !v['admin-name']) {
-    console.error('usage: provision --slug acme --name "Acme Ltd" --admin-email ops@acme.example --admin-name "Jane Doe" [--brand X] [--timezone Africa/Lagos] [--color #hex]');
+    console.error('usage: provision --slug acme --name "Acme Ltd" --admin-email ops@acme.example --admin-name "Jane Doe" [--brand X] [--timezone Africa/Lagos] [--color #hex] [--email-domain acme.example ...]');
     process.exit(2);
   }
-  provision(config.ownerDatabaseUrl(), { slug: v.slug, name: v.name, adminEmail: v['admin-email'], adminName: v['admin-name'], brand: v.brand, timezone: v.timezone, color: v.color, plan: v.plan })
+  provision(config.ownerDatabaseUrl(), { slug: v.slug, name: v.name, adminEmail: v['admin-email'], adminName: v['admin-name'], brand: v.brand, timezone: v.timezone, color: v.color, plan: v.plan, emailDomains: v['email-domain'] })
     .then(async (r) => {
       const { sendSystemEmail } = await import('./modules/gw-channel/email');
       const emailed = await sendSystemEmail({ to: v['admin-email']!, subject: `Your AKILI workspace for ${v.name} is ready`,

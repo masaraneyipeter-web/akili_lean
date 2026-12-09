@@ -95,4 +95,14 @@ describe('realtime with the worker running', () => {
     const code = await new Promise<number>((r) => anon.ws.on('close', (c) => r(c)));
     expect(code).toBe(4401);
   });
+  // Last: it ends the fixture session.
+  it('closes a staff socket when its session signs out', async () => {
+    const auth = { authorization: `Bearer ${org.token}` };
+    const desk = socket(`ws://${base}/v1/stream`, auth);
+    await desk.open;
+    await desk.waitFor((f) => f.type === 'hello');
+    const closed = new Promise<number>((r) => desk.ws.once('close', (code) => r(code)));
+    await app.inject({ method: 'POST', url: '/v1/auth/logout', headers: auth });
+    expect(await closed).toBe(4401);
+  });
 });

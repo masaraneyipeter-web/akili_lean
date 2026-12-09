@@ -46,9 +46,15 @@ export function openSecret(sealed: Buffer, key = config.secretKey()): string {
 
 /** RFC 6238 TOTP (SHA-1, 30 s, 6 digits), accepting one step of clock drift. */
 export function verifyTotp(secretBase32: string, code: string, now = Date.now()): boolean {
+  return totpStep(secretBase32, code, now) !== null;
+}
+
+/** The 30-second step a valid code belongs to (±1 step of clock drift), or null. Callers refuse a step already used. */
+export function totpStep(secretBase32: string, code: string, now = Date.now()): number | null {
   const key = base32Decode(secretBase32);
   const step = Math.floor(now / 30_000);
-  return [-1, 0, 1].some((d) => totpAt(key, step + d) === code);
+  for (const d of [-1, 0, 1]) if (totpAt(key, step + d) === code) return step + d;
+  return null;
 }
 
 export function totpAt(key: Buffer, step: number): string {

@@ -211,7 +211,7 @@ export function registerConversation(app: FastifyInstance) {
     return idempotent(req, reply, ctx, c.rows[0].organization_id, () => withTenant(ctx, async (tx) => {
       const conv = (await tx.query(`select * from app.conversation where id = $1 for update`, [id])).rows[0];
       if (conv.state !== 'open' && !body.internal) throw conflict('This conversation is closed');
-      if (!body.internal && conv.assigned_user_id !== p.userId && p.role === 'agent') throw conflict('This conversation is not assigned to you');
+      if (p.role === 'agent' && conv.assigned_user_id !== p.userId) throw conflict('This conversation is not assigned to you');
       if (!body.internal && conv.channel === 'whatsapp' && !body.template &&
           (!conv.whatsapp_window_expires_at || new Date(conv.whatsapp_window_expires_at) < new Date()))
         throw unprocessable('whatsapp_window_closed', 'The 24-hour WhatsApp window has closed. Send an approved template instead.');
@@ -235,8 +235,10 @@ export function registerConversation(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const body = parse(Tags, req.body);
     return withTenant(ctxOf(req, p), async (tx) => {
-      const r = await tx.query(`update app.conversation set tags = $2 where id = $1 returning id`, [id, body.tags]);
-      if (!r.rows[0]) throw notFound('Conversation');
+      const conv = (await tx.query(`select assigned_user_id from app.conversation where id = $1 for update`, [id])).rows[0];
+      if (!conv) throw notFound('Conversation');
+      if (p.role === 'agent' && conv.assigned_user_id !== p.userId) throw conflict('This conversation is not assigned to you');
+      await tx.query(`update app.conversation set tags = $2 where id = $1`, [id, body.tags]);
       return { tags: body.tags };
     });
   });
@@ -251,6 +253,8 @@ export function registerConversation(app: FastifyInstance) {
       const conv = (await tx.query(`select * from app.conversation where id = $1 for update`, [id])).rows[0];
       if (!conv) throw notFound('Conversation');
       if (conv.state === 'closed') return { ok: true, alreadyClosed: true };
+      // Agents close their own work; supervisors may close anything in their scope.
+      if (p.role === 'agent' && conv.assigned_user_id !== p.userId) throw conflict('This conversation is not assigned to you');
       await closeConversation(tx, ctx, conv, { by: 'agent', dispositionCode: body.dispositionCode, note: body.note });
       await audit(tx, ctx, { organizationId: conv.organization_id, action: 'conversation.closed', objectType: 'conversation', objectId: id,
         after: { dispositionCode: body.dispositionCode } });
@@ -314,6 +318,11 @@ export async function lastInbound(tx: Tx, conversationId: string) {
 }
 
 /** One conversation row (for modules that link to conversations, such as svc-ticket). */
+/** Takes a conversation off an agent (forced offline, reassignment): it waits for the next person routing picks. */
+export async function releaseAssignment(tx: Tx, conversationId: string, userId: string) {
+  await tx.query(`update app.conversation set assigned_user_id = null where id = $1 and assigned_user_id = $2`, [conversationId, userId]);
+}
+
 export async function getConversation(tx: Tx, conversationId: string) {
   return (await tx.query(`select * from app.conversation where id = $1`, [conversationId])).rows[0] ?? null;
 }

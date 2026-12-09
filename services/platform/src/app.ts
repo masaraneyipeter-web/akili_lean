@@ -20,8 +20,12 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
       // Never log bodies, cookies or auth headers (CLAUDE.md rule 9).
       redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
       // Postgres errors carry row values in detail/where; log the error without them.
-      serializers: { err: (e) => { const x = e as typeof e & { constraint?: string; table?: string };
-        return { type: x.name, message: x.message, code: x.code, constraint: x.constraint, table: x.table, stack: x.stack ?? '' }; } },
+      serializers: {
+        // Query strings can carry credentials (the widget stream token, Meta's verify token): log the path only.
+        req: (r: { method: string; url: string; id: string }) => ({ method: r.method, url: r.url.split('?')[0], id: r.id }),
+        err: (e) => { const x = e as typeof e & { constraint?: string; table?: string };
+        return { type: x.name, message: x.message, code: x.code, constraint: x.constraint, table: x.table, stack: x.stack ?? '' }; },
+      },
     },
     // Only the reverse proxy on the private network may set X-Forwarded-For (rate limits key on the client IP).
     trustProxy: process.env.TRUST_PROXY || '127.0.0.1/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128',

@@ -92,6 +92,11 @@ describe('admin console and supervisor floor', () => {
     const key = (await c.query(`select public_key from app.channel_connection where id = $1`, [wc.id])).rows[0].public_key;
     expect((await app.inject({ method: 'GET', url: `/v1/widget/config?key=${key}`, headers: { origin: 'https://shop.example.com' } })).json())
       .toMatchObject({ greeting: 'Habari!', accent: '#6a4ce2', aiEnabled: true });
+    // With allowed sites set, a call with no Origin (a script, not a browser) is refused like a wrong one.
+    const start = (headers: Record<string, string>) => app.inject({ method: 'POST', url: '/v1/widget/sessions', headers, payload: { key, name: 'Bot' } });
+    expect((await start({})).statusCode).toBe(403);
+    expect((await start({ origin: 'https://evil.example' })).statusCode).toBe(403);
+    expect((await start({ origin: 'https://shop.example.com' })).statusCode).toBe(201);
   });
 
   it('publishes an article the AI can find, creates an organisation, and only stores kinds it does not act on', async () => {
@@ -115,6 +120,23 @@ describe('admin console and supervisor floor', () => {
 
     expect((await publish('queues', 'q_not_a_uuid', { payload: { name: 'x' } })).statusCode).toBe(422);
     expect((await publish('nonsense', 'x', { payload: { name: 'x' } })).statusCode).toBe(404);
+  });
+
+  it('stores business hours on the right weekday (the console counts from Monday)', async () => {
+    const id = randomUUID();
+    const r = await publish('calendars', id, { payload: { id, name: 'Weekdays', organizationId: org.orgId, timezone: 'Africa/Lagos',
+      hours: [{ day: 0, open: '08:00', close: '17:00' }, { day: 6, open: null, close: null }], holidays: [] } });
+    expect(r.statusCode).toBe(200);
+    const { weekly } = (await c.query(`select weekly from app.business_hours where id = $1`, [id])).rows[0];
+    expect(weekly).toEqual({ mon: [['08:00', '17:00']], sun: [] });
+  });
+
+  it('does not let an admin of one organisation edit another', async () => {
+    const scoped = await seedOrg(c, org.tenantId, { role: 'admin' });
+    const r = await app.inject({ method: 'POST', url: `/v1/admin/config/orgs/${org.orgId}/publish`, headers: { authorization: `Bearer ${scoped.token}` },
+      payload: { payload: { name: 'Taken over', slug: 'taken' }, changes: [] } });
+    expect(r.statusCode).toBe(403);
+    expect((await c.query(`select name from app.organization where id = $1`, [org.orgId])).rows[0].name).not.toBe('Taken over');
   });
 
   it('invites a person who sets their own password once', async () => {
@@ -146,11 +168,12 @@ describe('admin console and supervisor floor', () => {
     const f = floor.json();
     expect(f.queues.find((q: any) => q.id === org.rows.queue)).toMatchObject({ ai: expect.any(Object) });
     expect(f.agents.map((a: any) => a.id)).toContain(org.userId);
-    expect(f.conversations[0]).toMatchObject({ customerName: 'Customer', messages: expect.any(Array) });
+    expect(f.conversations.find((x: any) => x.id === org.rows.conversation)).toMatchObject({ customerName: 'Customer', messages: expect.any(Array) });
 
     const facts = await app.inject({ method: 'GET', url: '/v1/reports/facts?days=7', headers: h() });
     expect(facts.statusCode).toBe(200);
     const row = facts.json().rows.find((r: any) => r.orgId === org.orgId);
-    expect(row).toMatchObject({ dayIndex: 0, channel: 'web_chat', offered: 1 });
+    expect(row).toMatchObject({ dayIndex: 0, channel: 'web_chat' });
+    expect(row.offered).toBeGreaterThanOrEqual(1); // the seeded chat, plus the widget test's
   });
 });

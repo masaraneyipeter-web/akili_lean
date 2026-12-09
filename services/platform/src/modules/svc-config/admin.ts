@@ -1,7 +1,7 @@
 import { CONFIG_KINDS, ConfigWriteRequest, PROJECTED_KINDS, type ConfigKind } from '@akili/contracts';
 import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
-import { withTenant, type TenantContext, type Tx } from '../../lib/db';
+import { systemQuery, withTenant, type TenantContext, type Tx } from '../../lib/db';
 import { forbidden, notFound, unprocessable } from '../../lib/errors';
 import { ctxOf, parse, requireUser, type Principal } from '../../lib/http';
 import { audit } from '../svc-audit';
@@ -32,7 +32,8 @@ type Projector = (tx: Tx, ctx: TenantContext, id: string, orgId: string, p: Payl
 
 const minutes = (n: unknown) => Math.max(60, Math.round(Number(n ?? 0) * 60));
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'org';
-const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+// The console numbers days from Monday (0 = Monday), as ISO 8601 does.
+const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
 async function existsIn(tx: Tx, table: string, id: unknown) {
   return isUuid(id) && !!(await tx.query(`select 1 from app.${table} where id = $1`, [id])).rows[0];
@@ -111,12 +112,15 @@ const PROJECTORS: Partial<Record<ConfigKind, Projector>> = {
   },
 
   async webChat(tx, ctx, id, org, p) {
+    const cur = (await tx.query(`select config from app.channel_connection where id = $1 and kind = 'web_chat'`, [id])).rows[0];
+    // The name customers see is the brand's, not the channel's internal name ("Baobab website").
+    const brandName = cur?.config?.brandName
+      ?? (await tx.query(`select name from app.organization where id = $1`, [org])).rows[0]?.name ?? p.name;
     const settings = {
-      brandName: p.name, accent: p.brandColor, greeting: p.greeting, launcherLabel: p.launcherLabel, position: p.position,
+      brandName, accent: p.brandColor, greeting: p.greeting, launcherLabel: p.launcherLabel, position: p.position,
       allowedOrigins: ((p.allowedDomains ?? []) as string[]).map((d) => (d.startsWith('http') ? d : `https://${d}`)),
       preChat: p.preChat, attachments: !!p.attachments, csat: !!p.csat, humanButton: p.humanButton !== false,
     };
-    const cur = (await tx.query(`select config from app.channel_connection where id = $1 and kind = 'web_chat'`, [id])).rows[0];
     if (cur) {
       await tx.query(`update app.channel_connection set name = $2, config = $3, status = $4 where id = $1`,
         [id, p.name, { ...cur.config, ...settings }, p.status === 'not_installed' ? 'inactive' : 'active']);
@@ -282,9 +286,15 @@ export function registerAdminConfig(app: FastifyInstance) {
     const { kind, id } = req.params as { kind: string; id: string };
     const body = parse(ConfigWriteRequest, req.body);
     const k = kindOf(kind);
-    // A new organisation must be inside the transaction's scope before its row can be written.
+    // A new organisation must be inside the transaction's scope before its row can be written. Only a new one:
+    // an existing organisation outside this admin's scope stays out of reach.
     const base = ctxOf(req, p);
-    const ctx = k === 'orgs' && isUuid(id) && !base.orgIds.includes(id) ? { ...base, orgIds: [...base.orgIds, id] } : base;
+    let ctx = base;
+    if (k === 'orgs' && isUuid(id) && !base.orgIds.includes(id)) {
+      const all: string[] = (await systemQuery(`select platform.tenant_orgs($1) as ids`, [p.tenantId])).rows[0]?.ids ?? [];
+      if (all.includes(id)) throw forbidden('That organisation is outside your access');
+      ctx = { ...base, orgIds: [...base.orgIds, id] };
+    }
     return { meta: await withTenant(ctx, (tx) => write(tx, ctx, p, k, id, body, 'publish')) };
   });
 

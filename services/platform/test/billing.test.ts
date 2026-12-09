@@ -201,6 +201,27 @@ describe('Resolution Ledger', () => {
     expect((await c.query(`select count(*)::int as n from app.audit_event where tenant_id = $1 and action like 'ledger.line_%'`, [org.tenantId])).rows[0].n).toBe(2);
   });
 
+  it('counts the free allowance per tenant, and an internal note does not make a chat free', async () => {
+    // A second brand in the same tenant gets no allowance of its own (the first brand already used 500).
+    const other = await seedOrg(c, org.tenantId, { role: 'supervisor' });
+    await c.query(`update app.channel_connection set config = jsonb_build_object('aiAgentId', $2::text) where id = $1`, [other.rows.channel_connection, other.rows.ai_agent]);
+    await c.query(`update app.kb_article set status = 'published', title = 'Refund timelines', body = 'Card refunds reach your account within 5 working days of approval.' where id = $1`, [other.rows.kb_article]);
+    const otherKey = (await c.query(`select public_key from app.channel_connection where id = $1`, [other.rows.channel_connection])).rows[0].public_key;
+    await drain(c, org.tenantId, seen);
+    grounded();
+    const s = (await app.inject({ method: 'POST', url: '/v1/widget/sessions', payload: { key: otherKey, name: 'Kofi', visitorId: `v-${Math.random()}` } })).json();
+    await say(s.token, 'How long does a refund take?');
+    await drain(c, org.tenantId, seen);
+    const note = await app.inject({ method: 'POST', url: `/v1/conversations/${s.conversationId}/messages`, headers: { authorization: `Bearer ${other.token}` },
+      payload: { text: 'Watching this one', internal: true } });
+    expect(note.statusCode).toBeLessThan(300);
+    await close(s.token);
+    await drain(c, org.tenantId, seen);
+    const [row] = await chain(s.conversationId);
+    expect(row).toMatchObject({ kind: 'verified', tier_band: '0–5,000' });
+    expect(Number(row.price_usd)).toBe(0.15);
+  });
+
   it('keeps the ledger to admins', async () => {
     const agent = await seedOrg(c, await seedTenant(c), { role: 'agent' });
     const res = await app.inject({ method: 'GET', url: '/v1/billing/ledger', headers: { authorization: `Bearer ${agent.token}` } });

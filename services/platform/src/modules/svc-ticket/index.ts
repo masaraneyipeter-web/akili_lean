@@ -359,6 +359,8 @@ export function registerTickets(app: FastifyInstance, log: FastifyBaseLogger) {
       } else {
         const conv = t.conversation_id ? await getConversation(tx, t.conversation_id) : null;
         if (!conv) throw unprocessable('no_channel', 'This ticket has no conversation to reply through. Add an internal comment instead.');
+        if (p.role === 'agent' && t.assignee_user_id !== p.userId && conv.assigned_user_id !== p.userId)
+          throw conflict('Only the person this ticket is assigned to can reply to the customer. Add an internal comment instead.');
         if (conv.channel === 'web_chat' && conv.state !== 'open') throw unprocessable('chat_ended', 'The chat has ended, so the customer would not see a reply.');
         if (conv.channel === 'whatsapp' && (!conv.whatsapp_window_expires_at || new Date(conv.whatsapp_window_expires_at) < new Date()))
           throw unprocessable('whatsapp_window_closed', 'The 24-hour WhatsApp window has closed. Send an approved template from the conversation.');

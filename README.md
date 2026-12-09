@@ -50,7 +50,7 @@ docker run -d --name akili-pg -p 55432:5432 -e POSTGRES_USER=akili_owner -e POST
 pnpm test && pnpm typecheck
 ```
 
-`TEST_PG_URL` points the tests at another server. Use a dedicated test server: the tests set the `akili_app` role's password on it.
+`TEST_PG_URL` points the tests at another server. The `akili_app` role is shared by every database on a server and the tests set its password: to `AKILI_APP_PASSWORD` if it is set, otherwise to `test-app-pw`. If your local dev platform uses the same Postgres, run the tests with the same `AKILI_APP_PASSWORD` it uses, or give the tests their own server.
 
 To run the platform locally, start a Postgres (`pgvector/pgvector:pg17`) and set the variables listed in `infra/.env.example` (with `DATABASE_URL` and `OWNER_DATABASE_URL` pointing at it). Then migrate, load the demo tenant, and start the platform:
 

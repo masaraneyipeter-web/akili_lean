@@ -1,13 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { config } from '../../lib/config';
-import { hashPassword, newToken, newTotpSecret, sha256, verifyPassword, verifyTotp } from '../../lib/crypto';
-import { systemQuery, withTenant } from '../../lib/db';
+import { hashPassword, newToken, newTotpSecret, sha256, totpStep, verifyPassword } from '../../lib/crypto';
+import { systemQuery, withTenant, type Tx } from '../../lib/db';
 import { ApiError, badRequest, conflict, notFound, unauthorized } from '../../lib/errors';
 import { ctxOf, orgFor, parse, rateLimit, requireUser, SESSION_COOKIE } from '../../lib/http';
 import { AcceptInviteRequest, MfaConfirmRequest } from '@akili/contracts';
 import type { FastifyReply } from 'fastify';
 import { audit } from '../svc-audit';
+import { realtime } from '../svc-realtime';
 import { sendSystemEmail } from '../gw-channel/email';
 
 const INVITE_DAYS = 7;
@@ -57,10 +58,19 @@ const UpdateUser = z.object({
 /** A dummy hash so a login for an unknown email costs the same as a wrong password. */
 let dummyHash: Promise<string> | undefined;
 
+/** Can this person take work in this organisation? (Active, and given access to it.) Other modules ask here. */
+export async function eligibleUser(tx: Tx, userId: string, organizationId: string): Promise<{ id: string; name: string } | null> {
+  return (await tx.query(`select u.id, u.name from app.app_user u join app.user_org_access a on a.user_id = u.id and a.organization_id = $2
+                          where u.id = $1 and u.status = 'active'`, [userId, organizationId])).rows[0] ?? null;
+}
+
 export function registerIdentity(app: FastifyInstance) {
   app.post('/v1/auth/login', async (req, reply) => {
     if (!rateLimit(`login:${req.ip}`, 10)) throw new ApiError(429, 'rate_limited', 'Too many sign-in attempts. Wait a minute.');
     const body = parse(Login, req.body);
+    // Per account too, so guessing one person's password from many addresses is slow as well.
+    if (!rateLimit(`login-account:${body.email.toLowerCase()}`, 20, 15 * 60_000))
+      throw new ApiError(429, 'rate_limited', 'Too many sign-in attempts for this account. Wait 15 minutes or ask your admin.');
     const { rows } = await systemQuery(`select * from platform.auth_find_user($1)`, [body.email]);
     const u = rows[0];
     dummyHash ??= hashPassword('not-a-real-password');
@@ -68,7 +78,10 @@ export function registerIdentity(app: FastifyInstance) {
     if (!u || !ok || u.status !== 'active' || u.tenant_status !== 'active') throw unauthorized('Email or password is incorrect');
     if (u.mfa_enabled) {
       if (!body.totp) throw new ApiError(401, 'mfa_required', 'Enter the 6-digit code from your authenticator app');
-      if (!verifyTotp(u.mfa_secret, body.totp)) throw unauthorized('That code is not valid');
+      const step = totpStep(u.mfa_secret, body.totp);
+      // Each code signs in once: someone who watched it being typed cannot reuse it.
+      if (step === null || !(await systemQuery(`select platform.auth_consume_totp_step($1, $2) as ok`, [u.user_id, step])).rows[0].ok)
+        throw unauthorized('That code is not valid');
     }
     return startSession(reply, u, String(req.headers['user-agent'] ?? ''), req.id, 'session.created');
   });
@@ -91,6 +104,7 @@ export function registerIdentity(app: FastifyInstance) {
     if (p) {
       await withTenant({ tenantId: p.tenantId, orgIds: [p.homeOrg], userId: p.userId }, (tx) =>
         tx.query(`update app.session set revoked_at = now() where id = $1`, [p.sessionId]));
+      realtime.disconnect(p.userId, p.sessionId);
     }
     reply.clearCookie(SESSION_COOKIE, { path: '/' });
     return { ok: true };
@@ -127,8 +141,9 @@ export function registerIdentity(app: FastifyInstance) {
     const ctx = { tenantId: p.tenantId, orgIds: [p.homeOrg], userId: p.userId, traceId: req.id };
     return withTenant(ctx, async (tx) => {
       const { rows } = await tx.query(`select mfa_secret from app.app_user where id = $1`, [p.userId]);
-      if (!rows[0]?.mfa_secret || !verifyTotp(rows[0].mfa_secret, code)) throw badRequest('That code is not valid');
-      await tx.query(`update app.app_user set mfa_enabled = true where id = $1`, [p.userId]);
+      const step = rows[0]?.mfa_secret ? totpStep(rows[0].mfa_secret, code) : null;
+      if (step === null) throw badRequest('That code is not valid');
+      await tx.query(`update app.app_user set mfa_enabled = true, mfa_last_step = $2 where id = $1`, [p.userId, step]);
       await audit(tx, ctx, { organizationId: p.homeOrg, action: 'user.mfa_enabled', objectType: 'user', objectId: p.userId });
       return { mfaEnabled: true };
     });
@@ -196,13 +211,14 @@ export function registerIdentity(app: FastifyInstance) {
     const p = requireUser(req, 'admin');
     const { id } = req.params as { id: string };
     const ctx = ctxOf(req, p);
-    return withTenant(ctx, async (tx) => {
+    await withTenant(ctx, async (tx) => {
       const r = (await tx.query(`update app.app_user set mfa_enabled = false, mfa_secret = null where id = $1 returning *`, [id])).rows[0];
       if (!r) throw notFound('User');
       await tx.query(`update app.session set revoked_at = now() where user_id = $1 and revoked_at is null`, [id]);
       await audit(tx, ctx, { organizationId: r.organization_id, action: 'user.mfa_reset', objectType: 'user', objectId: id });
-      return { mfaEnabled: false };
     });
+    realtime.disconnect(id);
+    return { mfaEnabled: false };
   });
 
   app.patch('/v1/users/:id', async (req) => {
@@ -210,7 +226,7 @@ export function registerIdentity(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const body = parse(UpdateUser, req.body);
     const ctx = ctxOf(req, p);
-    return withTenant(ctx, async (tx) => {
+    const out = await withTenant(ctx, async (tx) => {
       const before = (await tx.query(`select * from app.app_user where id = $1`, [id])).rows[0];
       if (!before) throw notFound('User');
       const { rows } = await tx.query(
@@ -229,6 +245,10 @@ export function registerIdentity(app: FastifyInstance) {
       const orgs = await tx.query(`select organization_id from app.user_org_access where user_id = $1`, [id]);
       return userDto({ ...rows[0], organization_ids: orgs.rows.map((r) => r.organization_id) });
     });
+    // Live sockets must not keep what the person just lost: end them on suspension, re-read them otherwise.
+    if (body.status === 'suspended') realtime.disconnect(id);
+    else if (body.role || body.organizationIds) await realtime.recheck();
+    return out;
   });
 }
 

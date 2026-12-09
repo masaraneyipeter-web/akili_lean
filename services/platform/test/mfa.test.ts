@@ -6,7 +6,7 @@ import { closePool } from '../src/lib/db';
 import { base32Decode, totpAt } from '../src/lib/crypto';
 import { ownerClient, seedOrg, seedTenant, type SeededOrg } from './fixtures';
 
-const codeFor = (secret: string) => totpAt(base32Decode(secret), Math.floor(Date.now() / 30_000));
+const codeFor = (secret: string, ahead = 0) => totpAt(base32Decode(secret), Math.floor(Date.now() / 30_000) + ahead);
 
 /** Two-factor sign-in: enrol, sign in with a code, cannot be silently re-enrolled, admin reset. */
 describe('two-factor sign-in', () => {
@@ -51,7 +51,10 @@ describe('two-factor sign-in', () => {
     const none = await login();
     expect(none.statusCode).toBe(401);
     expect(none.json().error.code).toBe('mfa_required');
-    expect((await login(codeFor(secret))).statusCode).toBe(200);
+    // The code used to enrol cannot sign in again; the next one can, once.
+    expect((await login(codeFor(secret))).statusCode).toBe(401);
+    expect((await login(codeFor(secret, 1))).statusCode).toBe(200);
+    expect((await login(codeFor(secret, 1))).statusCode).toBe(401);
   });
 
   it('lets an admin reset it, which ends the person’s sessions', async () => {

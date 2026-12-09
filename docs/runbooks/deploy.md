@@ -80,13 +80,23 @@ The fixed cost is about **€8–12 a month** before AI and messaging usage.
 Each customer is a tenant. One command creates a working tenant: a brand organisation, 24/7 hours, a default SLA policy, a "General" queue, a web chat widget, an AI agent in draft, dispositions, and an invitation for their first admin.
 
 ```bash
-docker compose --env-file .env exec platform node dist/provision.js --slug acme --name "Acme Ltd" --admin-email ops@acme.example --admin-name "Jane Doe" --brand "Acme" --timezone Africa/Nairobi
+docker compose --env-file .env run --rm migrate node dist/provision.js --slug acme --name "Acme Ltd" --admin-email ops@acme.example --admin-name "Jane Doe" --brand "Acme" --timezone Africa/Nairobi --email-domain acme.example
 ```
 
 It prints JSON with:
 
 - `inviteUrl`: the admin's one-time link (valid 7 days). If SMTP is set up it is also emailed (`"emailed": true`). Treat it like a password: send it only to that person.
 - `embed`: the `<script>` tag for the customer's website.
+
+It runs in the one-off `migrate` container because only that container holds the database owner's password; the running platform never does.
+
+`--email-domain` (repeatable) marks a domain as verified for this tenant, so their admin can connect support addresses on it and send replies from it. Verify it first: the customer adds a TXT record you give them (for example `akili-verify=<slug>`), and you check it with `dig +short TXT acme.example`. Without a verified domain a tenant can still use `<slug>@` or `<slug>-anything@` on your own inbound domain (`EMAIL_INBOUND_DOMAIN`). To verify a domain later:
+
+```bash
+docker compose --env-file .env exec postgres psql -U akili_owner -d akili -c "update platform.tenant set email_domains = array_append(email_domains, 'acme.example') where slug = 'acme'"
+```
+
+Your SMTP provider must also be allowed to send for that domain (in Amazon SES, verify the domain identity and add its DKIM records), or replies will bounce or land in spam.
 
 Then the customer's admin, in the Admin Console (`https://<domain>/admin/`):
 

@@ -47,6 +47,12 @@ function normalise(kind: IdentityKind, v: string) {
 }
 
 /** Server-side masking (the desktop never receives a full value it was not explicitly granted). */
+/** Is this address (or number) one of the customer's known identities? */
+export async function hasIdentity(tx: Tx, customerId: string, kind: IdentityKind, value: string) {
+  return !!(await tx.query(`select 1 from app.customer_identity where customer_id = $1 and kind = $2 and lower(value) = lower($3) limit 1`,
+    [customerId, kind, value])).rows[0];
+}
+
 export function mask(kind: string, v: string): string {
   if (kind === 'email') {
     const [user, domain = ''] = v.split('@');

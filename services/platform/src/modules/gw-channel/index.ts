@@ -73,6 +73,13 @@ export async function ingestInbound(tx: Tx, ctx: TenantContext, env: InboundEnve
 
 interface WidgetConn { connectionId: string; tenantId: string; organizationId: string; defaultQueueId: string | null; config: any }
 
+/**
+ * Ceilings per widget, across every visitor: generous for a real website (5 small customers), but they bound what a
+ * script can spend on a tenant's AI budget. Each organisation's monthly AI budget is the hard stop behind them.
+ */
+const WIDGET_SESSIONS_PER_MIN = Number(process.env.WIDGET_SESSIONS_PER_MIN || 120);
+const WIDGET_MESSAGES_PER_MIN = Number(process.env.WIDGET_MESSAGES_PER_MIN || 600);
+
 async function resolveKey(key: string): Promise<WidgetConn> {
   const { rows } = await systemQuery(`select * from platform.resolve_widget_key($1)`, [key]);
   const r = rows[0];
@@ -83,7 +90,8 @@ async function resolveKey(key: string): Promise<WidgetConn> {
 function checkOrigin(req: FastifyRequest, w: WidgetConn) {
   const allowed: string[] = w.config.allowedOrigins ?? [];
   const origin = req.headers.origin;
-  if (allowed.length && origin && !allowed.includes(origin)) throw forbidden('This site is not allowed to use this chat widget');
+  // Browsers always send Origin on these cross-site calls, so once a customer lists its sites, a call without one is refused too.
+  if (allowed.length && (!origin || !allowed.includes(origin))) throw forbidden('This site is not allowed to use this chat widget');
 }
 
 /** Visitor token: v1.<widget key>.<conversation id>.<hmac>. Grants one conversation, nothing else. */
@@ -135,6 +143,9 @@ export function registerChannel(app: FastifyInstance) {
     const body = parse(StartSession, req.body);
     const w = await resolveKey(body.key);
     checkOrigin(req, w);
+    // Across all visitors of one widget: a flood from many addresses cannot open unlimited chats (and AI spend).
+    if (!rateLimit(`widget-session-key:${w.connectionId}`, WIDGET_SESSIONS_PER_MIN))
+      return reply.code(429).send({ error: { code: 'rate_limited', message: 'This chat is very busy. Try again in a minute.' } });
     const ctx: TenantContext = { tenantId: w.tenantId, orgIds: [w.organizationId] };
     const visitorId = body.visitorId ?? ulid();
     const conv = await withTenant(ctx, async (tx) => {
@@ -160,7 +171,9 @@ export function registerChannel(app: FastifyInstance) {
 
   app.post('/v1/widget/messages', async (req, reply) => {
     const { w, ctx, conversationId } = await visitor(req);
-    if (!rateLimit(`widget-msg:${conversationId}`, 30)) return reply.code(429).send({ error: { code: 'rate_limited', message: 'Slow down a little.' } });
+    if (!rateLimit(`widget-msg:${conversationId}`, 30) || !rateLimit(`widget-msg-ip:${req.ip}`, 60)
+        || !rateLimit(`widget-msg-key:${w.connectionId}`, WIDGET_MESSAGES_PER_MIN))
+      return reply.code(429).send({ error: { code: 'rate_limited', message: 'Slow down a little.' } });
     const body = parse(SendText, req.body);
     const r = await withTenant(ctx, async (tx) => {
       const c = (await tx.query(`select state, customer_id from app.conversation where id = $1`, [conversationId])).rows[0];

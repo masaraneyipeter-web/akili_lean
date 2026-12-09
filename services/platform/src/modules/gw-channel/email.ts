@@ -9,7 +9,8 @@ import { forbidden } from '../../lib/errors';
 import { emit, on } from '../../lib/events';
 import { parse } from '../../lib/http';
 import { enqueue, handleJob } from '../../lib/jobs';
-import { conversationByExternalIds, lastInbound, markSent, pendingOutbound, setDeliveryStatus } from '../svc-conversation';
+import { addMessage, conversationByExternalIds, lastInbound, markSent, pendingOutbound, setDeliveryStatus } from '../svc-conversation';
+import { hasIdentity } from '../svc-customer';
 import { ingestInbound } from './index';
 import { pushStatus } from './whatsapp';
 
@@ -33,6 +34,7 @@ const InboundEmail = z.object({
   references: z.array(z.string().max(998)).max(100).default([]),
   autoSubmitted: z.string().max(100).nullish(),
   precedence: z.string().max(100).nullish(),
+  senderAuthenticated: z.boolean().nullish(), // the email worker's reading of SPF/DKIM/DMARC
   attachments: z.array(z.object({ filename: z.string().max(300).nullish(), mimeType: z.string().max(200).nullish(), size: z.number().nullish() })).max(50).default([]),
 });
 
@@ -107,7 +109,10 @@ export function registerEmail(app: FastifyInstance) {
     const refs = [...new Set([e.inReplyTo, ...e.references].filter(Boolean).map((r) => `email:${bareId(r!)}`))];
 
     const result = await withTenant(ctx, async (tx) => {
-      const thread = await conversationByExternalIds(tx, conn.organization_id, refs);
+      // A reply joins a thread only when it comes from that conversation's customer and the sender's domain did not
+      // fail authentication; otherwise anyone who knows a Message-ID could write into another customer's history.
+      const matched = await conversationByExternalIds(tx, conn.organization_id, refs);
+      const thread = matched && e.senderAuthenticated !== false && await hasIdentity(tx, matched.customer_id, 'email', e.from.address) ? matched : null;
       const open = thread && thread.state === 'open' ? thread : null;
       const text = stripQuoted(e.text) || e.subject || '[Empty email]';
       const r = await ingestInbound(tx, ctx, {
@@ -119,6 +124,9 @@ export function registerEmail(app: FastifyInstance) {
         conversationId: open?.id ?? null, aiLed: !!conn.config?.aiAgentId,
         attachments: e.attachments.length ? e.attachments.map((a) => ({ kind: 'file', provider: 'email', filename: a.filename ?? null, mime: a.mimeType ?? null, size: a.size ?? null })) : undefined,
       });
+      if (r.message && e.senderAuthenticated === false && !r.duplicate)
+        await addMessage(tx, ctx, { conversationId: r.conversation.id, role: 'system', kind: 'note',
+          body: 'The sender’s email domain failed authentication (SPF/DKIM/DMARC), so this may not be who it claims to be. Verify the customer before sharing account details.' });
       if (r.message) {
         await emit(tx, ctx, { type: 'akili.email.message.ingested', source: 'gw-channel', subject: r.message.id, organizationId: conn.organization_id,
           data: { conversationId: r.conversation.id, messageId: r.message.id, threaded: !!open } });

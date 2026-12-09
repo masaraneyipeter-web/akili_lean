@@ -16,10 +16,13 @@ export default async function setup(project: TestProject) {
   const url = new URL(base);
   url.pathname = `/${name}`;
   const ownerUrl = url.toString();
-  await migrate(ownerUrl, 'test-app-pw', () => {});
+  // akili_app is a server-wide role: migrating sets its password for every database on this server. Reuse the
+  // developer's AKILI_APP_PASSWORD when it is set, so a dev server on the same Postgres keeps working after a test run.
+  const appPassword = process.env.AKILI_APP_PASSWORD || 'test-app-pw';
+  await migrate(ownerUrl, appPassword, () => {});
   const appUrl = new URL(ownerUrl);
   appUrl.username = 'akili_app';
-  appUrl.password = 'test-app-pw';
+  appUrl.password = appPassword;
   project.provide('ownerUrl', ownerUrl);
   project.provide('appUrl', appUrl.toString());
   return async () => {

@@ -12,17 +12,15 @@ x-platform-env: &platform-env
   NODE_ENV: production
   PUBLIC_URL: https://${AKILI_DOMAIN}
   DATABASE_URL: postgres://akili_app:${AKILI_APP_PASSWORD}@postgres:5432/akili
-  OWNER_DATABASE_URL: postgres://akili_owner:${POSTGRES_PASSWORD}@postgres:5432/akili
-  AKILI_APP_PASSWORD: ${AKILI_APP_PASSWORD}
   AKILI_SECRET_KEY: ${AKILI_SECRET_KEY}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   AKILI_LLM_PROVIDER: ${AKILI_LLM_PROVIDER:-}
   SMTP_URL: ${SMTP_URL:-}
   SYSTEM_EMAIL_FROM: ${SYSTEM_EMAIL_FROM:-}
   EMAIL_INBOUND_SECRET: ${EMAIL_INBOUND_SECRET:-}
+  EMAIL_INBOUND_DOMAIN: ${EMAIL_INBOUND_DOMAIN:-}
   WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
   WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
-  WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
   LOG_LEVEL: ${LOG_LEVEL:-info}
   DB_POOL_MAX: ${DB_POOL_MAX:-10}
 
@@ -45,12 +43,17 @@ services:
       retries: 20
     shm_size: 256mb
 
-  # Forward-only migrations; the platform starts only after they succeed.
+  # Forward-only migrations; the platform starts only after they succeed. Only this one-off job holds the
+  # database owner's credentials (also used for `docker compose run --rm migrate node dist/provision.js`):
+  # the long-running platform connects as akili_app, which cannot bypass row-level security.
   migrate:
     logging: *logging
     image: ${COMPOSE_PROJECT_NAME:-akili}-platform:latest
     build: { context: .., dockerfile: infra/docker/platform.Dockerfile }
-    environment: *platform-env
+    environment:
+      <<: *platform-env
+      OWNER_DATABASE_URL: postgres://akili_owner:${POSTGRES_PASSWORD}@postgres:5432/akili
+      AKILI_APP_PASSWORD: ${AKILI_APP_PASSWORD}
     command: ["node", "dist/migrate.js"]
     depends_on:
       postgres: { condition: service_healthy }

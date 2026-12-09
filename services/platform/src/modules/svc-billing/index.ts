@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { LedgerChallengeRequest } from '@akili/contracts';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
-import { withTenant, type TenantContext, type Tx } from '../../lib/db';
+import { tenantContext, withTenant, type TenantContext, type Tx } from '../../lib/db';
 import { conflict, notFound, unprocessable } from '../../lib/errors';
 import { emit, on, type DispatchedEvent } from '../../lib/events';
 import { ctxOf, idempotent, pageLimit, parse, requireUser } from '../../lib/http';
@@ -77,7 +77,7 @@ export async function recordClosure(tx: Tx, ctx: TenantContext, e: Pick<Dispatch
   if (!conv) return null;
   const m = (await tx.query(
     `select count(*) filter (where role = 'ai_agent' and kind = 'text')::int as ai,
-            count(*) filter (where role = 'human_agent' and kind in ('text', 'template', 'note'))::int as human,
+            count(*) filter (where role = 'human_agent' and kind in ('text', 'template'))::int as human, -- what the customer saw; internal notes are not participation
             bool_or(role = 'ai_agent' and jsonb_array_length(coalesce(citations, '[]')) > 0) as grounded,
             max(prompt_version) filter (where role = 'ai_agent') as prompt_version
      from app.message where conversation_id = $1`, [conv.id])).rows[0];
@@ -99,6 +99,8 @@ export async function recordClosure(tx: Tx, ctx: TenantContext, e: Pick<Dispatch
   else if (e.data.reason === 'inactivity' || e.data.by === 'system') why = 'Closed after the customer went quiet';
   else if (e.data.resolution?.basis === 'customer_confirmed') { kind = 'verified'; basis = 'customer_confirmed'; why = 'The customer confirmed it was resolved'; }
   else if (e.data.by === 'customer' && m.grounded) { kind = 'verified'; basis = 'no_reopen_window_elapsed_plus_entailment'; why = 'The customer ended the chat after a grounded answer'; }
+  // Staff closing a chat only the AI took part in adds nothing to its outcome, so it is judged as if the customer had ended it.
+  else if (e.data.by === 'agent' && m.grounded) { kind = 'verified'; basis = 'no_reopen_window_elapsed_plus_entailment'; why = 'Staff closed the chat after a grounded AI answer; no person took part'; }
 
   let rate = 0;
   let band: string | null = null;
@@ -138,7 +140,8 @@ export async function dailyLedgerFacts(tx: Tx, from: Date) {
      from latest group by 1, 2, 3`, [from])).rows;
 }
 
-const ctxFor = (e: { tenantId: string; organizationId: string }): TenantContext => ({ tenantId: e.tenantId, orgIds: [e.organizationId] });
+/** Billing counts the whole tenant (free allowance, price bands, vetoes), never one organisation of it. */
+const billingCtx = (tenantId: string) => tenantContext(tenantId);
 
 /** Did the customer come back inside the window? Then the claim is void (Annex A §A.12.6 rule 5). */
 async function customerReturned(tx: Tx, conv: any) {
@@ -193,12 +196,12 @@ async function vetoAllowance(tx: Tx, from: Date, to: Date) {
 
 export function registerBilling(app: FastifyInstance, log: FastifyBaseLogger) {
   on('akili.conversation.conversation.closed', 'svc-billing.claim', async (e) => {
-    const ctx = ctxFor(e);
+    const ctx = await billingCtx(e.tenantId);
     await withTenant(ctx, (tx) => recordClosure(tx, ctx, e));
   });
 
   handleJob('billing.finalise', async (job) => {
-    const ctx = { tenantId: job.tenantId, orgIds: [job.organizationId] };
+    const ctx = await billingCtx(job.tenantId);
     await withTenant(ctx, (tx) => finaliseClaim(tx, ctx, String(job.payload.resolutionId)));
   });
 
@@ -215,7 +218,7 @@ export function registerBilling(app: FastifyInstance, log: FastifyBaseLogger) {
       const start = q.cursor ? rows.findIndex((r) => r.chain_id === q.cursor) + 1 : 0;
       const page = rows.slice(start, start + limit);
       const sum = (f: (r: any) => boolean) => rows.filter(f).reduce((a, r) => a + Number(r.price_usd), 0);
-      const veto = await vetoAllowance(tx, from, to);
+      const veto = await withTenant(await billingCtx(p.tenantId), (wtx) => vetoAllowance(wtx, from, to));
       return {
         month: from.toISOString().slice(0, 7), priceBook: PRICE_BOOK.version, currency: PRICE_BOOK.currency,
         summary: {
@@ -266,7 +269,10 @@ export function registerBilling(app: FastifyInstance, log: FastifyBaseLogger) {
       if (body.veto) {
         const claimed = (await tx.query(`select created_at from app.resolution_ledger where id = $1`, [id])).rows[0].created_at;
         const from = monthStart(new Date(claimed));
-        const allowance = await vetoAllowance(tx, from, new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 1)));
+        // The allowance is the tenant's, whatever organisations this request is narrowed to. The lock above
+        // serialises vetoes, so this separate read sees every earlier one.
+        const wide = await billingCtx(ctx.tenantId);
+        const allowance = await withTenant(wide, (wtx) => vetoAllowance(wtx, from, new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 1))));
         if (allowance.used >= allowance.allowed)
           throw unprocessable('veto_allowance_used', `This month's veto allowance (${allowance.allowed}) is used. Challenge with a reason instead; it is reviewed against the evidence.`);
         row = await append(tx, ctx, prev, { status: 'adjusted', price: 0, dispute: 'vetoed', reason: body.reason });

@@ -4,9 +4,11 @@ import { z } from 'zod';
 import { config } from '../../lib/config';
 import { sealSecret } from '../../lib/crypto';
 import { withTenant } from '../../lib/db';
-import { conflict, notFound } from '../../lib/errors';
+import { conflict, notFound, unprocessable } from '../../lib/errors';
+import type { Tx } from '../../lib/db';
 import { ctxOf, orgFor, parse, requireUser } from '../../lib/http';
 import { audit } from '../svc-audit';
+import { env as waEnv } from './whatsapp';
 
 /**
  * Channel connections: a website widget, a WhatsApp number or an inbound email address per end-client.
@@ -35,6 +37,47 @@ const Create = z.object({
   accessToken: z.string().min(20).max(1000).optional(), // WhatsApp only
 });
 const Update = Create.omit({ organizationId: true, kind: true }).partial().extend({ status: z.enum(['active', 'paused']).optional() });
+
+/** Meta phone_number_ids are numeric; anything else could steer the Graph API path. */
+const WA_NUMBER_ID = /^\d{5,20}$/;
+
+/** The tenant's own Meta token must be able to see the number: proof the tenant controls it. */
+async function verifyWhatsAppNumber(numberId: string, token: string) {
+  let ok = false;
+  try {
+    const res = await fetch(`${waEnv.graphUrl()}/${encodeURIComponent(numberId)}?fields=id`, {
+      headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+    ok = res.ok && String(((await res.json().catch(() => ({}))) as { id?: unknown }).id ?? '') === numberId;
+  } catch { /* unreachable counts as unverified */ }
+  if (!ok) throw unprocessable('whatsapp_unverified', 'Meta did not confirm that this access token can use that phone number id');
+}
+
+const domainOf = (address: string) => address.slice(address.lastIndexOf('@') + 1).toLowerCase();
+
+/**
+ * Email addresses a tenant may use: any address on a domain the operator verified for it, or, on the
+ * platform's own inbound domain (EMAIL_INBOUND_DOMAIN), an address whose local part is its slug or starts with "slug-".
+ */
+async function checkEmailAddress(tx: Tx, tenantId: string, tenantSlug: string, address: string, what: 'inbound' | 'from') {
+  const domain = domainOf(address);
+  const local = address.slice(0, address.lastIndexOf('@')).toLowerCase();
+  const verified: string[] = (await tx.query(`select platform.tenant_email_domains($1) as d`, [tenantId])).rows[0]?.d ?? [];
+  if (verified.includes(domain)) return;
+  const platformDomain = (process.env.EMAIL_INBOUND_DOMAIN || '').toLowerCase();
+  if (platformDomain && domain === platformDomain && (local === tenantSlug || local.startsWith(`${tenantSlug}-`))) return;
+  throw unprocessable('email_domain_unverified', what === 'from'
+    ? `Replies can only be sent from a verified domain. Ask AKILI support to verify ${domain} for your account.`
+    : `${domain} is not verified for your account. Ask AKILI support to verify it, or use an address on the AKILI inbound domain.`);
+}
+
+/** Validates who may use an address before a connection is created or changed. */
+async function checkOwnership(tx: Tx, p: { tenantId: string; tenantSlug: string }, kind: string, address: string | null, cfg: { fromAddress?: string }, token?: string) {
+  if (kind === 'email') {
+    if (address) await checkEmailAddress(tx, p.tenantId, p.tenantSlug, address, 'inbound');
+    if (cfg.fromAddress) await checkEmailAddress(tx, p.tenantId, p.tenantSlug, cfg.fromAddress, 'from');
+  }
+  if (kind === 'whatsapp' && address && token) await verifyWhatsAppNumber(address, token);
+}
 
 export function connectionDto(r: any) {
   return {
@@ -69,7 +112,12 @@ export function registerConnections(app: FastifyInstance) {
     const ctx = ctxOf(req, p);
     const orgId = orgFor(ctx, p, body.organizationId);
     if (body.kind !== 'web_chat' && !body.address) throw conflict(body.kind === 'whatsapp' ? 'A WhatsApp phone number id is required' : 'An inbound email address is required');
+    if (body.kind === 'whatsapp') {
+      if (!WA_NUMBER_ID.test(body.address!.trim())) throw unprocessable('bad_address', 'A WhatsApp phone number id is digits only, as shown in Meta Business Manager');
+      if (!body.accessToken) throw unprocessable('token_required', 'A WhatsApp connection needs your own Meta access token');
+    }
     const row = await withTenant(ctx, async (tx) => {
+      await checkOwnership(tx, p, body.kind, body.kind === 'web_chat' ? null : body.address!.trim().toLowerCase(), body.config, body.accessToken);
       const r = (await tx.query(
         `insert into app.channel_connection (tenant_id, organization_id, kind, name, address, public_key, default_queue_id, config, secret_ciphertext)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
@@ -91,6 +139,11 @@ export function registerConnections(app: FastifyInstance) {
     return withTenant(ctx, async (tx) => {
       const before = (await tx.query(`select * from app.channel_connection where id = $1 for update`, [id])).rows[0];
       if (!before) throw notFound('Channel');
+      // The address is what proves ownership was checked; a different number or address is a new connection.
+      if (body.address !== undefined && body.address.trim().toLowerCase() !== (before.address ?? '') && before.kind !== 'web_chat')
+        throw unprocessable('address_fixed', 'The address of a connection cannot change. Add a new connection instead.');
+      await checkOwnership(tx, p, before.kind, null, body.config ?? {}, undefined);
+      if (before.kind === 'whatsapp' && body.accessToken) await verifyWhatsAppNumber(before.address, body.accessToken);
       const r = (await tx.query(
         `update app.channel_connection set name = coalesce($2, name), address = coalesce($3, address), default_queue_id = case when $4 then $5 else default_queue_id end,
            config = config || $6::jsonb, status = coalesce($7, status), secret_ciphertext = coalesce($8, secret_ciphertext) where id = $1 returning *`,

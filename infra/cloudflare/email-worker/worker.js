@@ -30,6 +30,15 @@ function htmlToText(html) {
     .replace(/\n{3,}/g, '\n\n').trim();
 }
 
+/** true when DMARC passed (or SPF and DKIM both did), false when a check failed, null when there is no verdict. */
+function senderAuthenticated(results) {
+  if (!results) return null;
+  const r = results.toLowerCase();
+  if (/\bdmarc=pass\b/.test(r) || (/\bspf=pass\b/.test(r) && /\bdkim=pass\b/.test(r))) return true;
+  if (/\b(dmarc|spf|dkim)=(fail|softfail)\b/.test(r)) return false;
+  return null;
+}
+
 export default {
   async email(message, env) {
     try {
@@ -46,6 +55,8 @@ export default {
         references: (mail.references ?? '').split(/\s+/).filter(Boolean).slice(0, 100),
         autoSubmitted: message.headers.get('auto-submitted'),
         precedence: message.headers.get('precedence'),
+        // Did the sender's domain vouch for this message? Cloudflare records SPF, DKIM and DMARC results here.
+        senderAuthenticated: senderAuthenticated(message.headers.get('authentication-results')),
         // Attachment bodies are not uploaded in the lean footprint; the agent sees their names.
         attachments: (mail.attachments ?? []).slice(0, 50).map((a) => ({ filename: a.filename ?? null, mimeType: a.mimeType ?? null, size: a.content?.byteLength ?? null })),
       };

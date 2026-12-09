@@ -63,3 +63,10 @@ These follow from the substitutions above. Each was needed to make the lean foot
 4. **Analytics.** `svc-analytics` builds the supervisor floor and the daily report facts on request. It reads only through the owning modules' read-model functions, never their tables. Promote to materialised views at the ClickHouse trigger above.
 5. **Resolution Ledger.** `svc-billing` writes one append-only chain per AI conversation, with the price book and band stamped on it. A verified claim finalises after the 7-day reopen window, and the customer can challenge it or veto it within a bounded allowance (Part 21 §21.5). Closing a conversation for inactivity never counts as a resolution. The AI can close a conversation as resolved only on the customer's own words, and those words are checked against the customer's message.
 6. **Onboarding.** A paying customer is a tenant, created on the host by `provision` (docs/runbooks/deploy.md). There is no self-service sign-up.
+7. **Security hardening after review.** These hold on one shared host and one shared schema:
+   - The running platform connects only as `akili_app` (no BYPASSRLS). The owner credentials exist only in the one-off `migrate` container.
+   - A tenant proves it controls a channel before connecting it. A WhatsApp number needs its own Meta token, which must see the number. Email addresses must be on domains the operator verified for that tenant, or on the platform's inbound domain under the tenant's slug.
+   - Billing counts per tenant, never per organisation: the free allowance, price bands and vetoes. Only customer-visible human messages count as a person taking part.
+   - Staff WebSockets re-check their session every 30 seconds. Sign-out, suspension and a two-factor reset close them at once.
+   - Each two-factor code signs in once. Sign-in is limited per address and per account.
+   - Idempotency keys are scoped to the person and the concrete request.

@@ -1,11 +1,12 @@
 import type { FastifyInstance, FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
 import { appPool, tenantContext, withTenant, type TenantContext, type Tx } from '../../lib/db';
-import { conflict, notFound } from '../../lib/errors';
+import { conflict, notFound, unprocessable } from '../../lib/errors';
 import { emit, on } from '../../lib/events';
 import { ctxOf, parse, requireUser } from '../../lib/http';
 import { audit } from '../svc-audit';
-import { addMessage, conversationDtos } from '../svc-conversation';
+import { addMessage, conversationDtos, releaseAssignment } from '../svc-conversation';
+import { eligibleUser } from '../svc-identity';
 import { setState } from '../svc-presence';
 import { realtime } from '../svc-realtime';
 import { startTimer } from '../svc-sla';
@@ -131,6 +132,32 @@ async function pushOffers(ctx: TenantContext, offers: Offer[]) {
 }
 
 /** Periodic sweep across tenants with routable work (in-process; ADR-017). */
+/**
+ * An agent went offline (a supervisor forced it, or they signed off): their offers and their open
+ * conversations go back to the queue so no customer waits on someone who is not there. Work in
+ * wrap-up stays: the conversation is already over and only the agent can finish its notes.
+ */
+export async function releaseAgentWork(tenantId: string, userId: string) {
+  const ctx = await tenantContext(tenantId);
+  return withTenant(ctx, async (tx) => {
+    const { rows } = await tx.query(
+      `select id, conversation_id, organization_id, state from app.work_item
+       where (assigned_user_id = $1 and state in ('assigned', 'active', 'parked')) or (offered_to = $1 and state = 'offered')
+       for update`, [userId]);
+    for (const w of rows) {
+      await tx.query(`update app.work_item set state = 'pending', assigned_user_id = null, offered_to = null, offered_at = null,
+                        offer_expires_at = null, parked_until = null where id = $1`, [w.id]);
+      if (w.state === 'offered') continue;
+      await releaseAssignment(tx, w.conversation_id, userId);
+      await addMessage(tx, { ...ctx, orgIds: [w.organization_id] }, { conversationId: w.conversation_id, role: 'system', kind: 'transition',
+        body: 'Transferring you to another member of the team.' });
+      await emit(tx, ctx, { type: 'akili.routing.work_item.enqueued', source: 'svc-routing', subject: w.id, organizationId: w.organization_id,
+        data: { workItemId: w.id, conversationId: w.conversation_id, reason: 'agent_offline' } });
+    }
+    return rows.length;
+  });
+}
+
 export function startRouter(log: FastifyBaseLogger) {
   let busy = false;
   const sweep = async () => {
@@ -158,6 +185,11 @@ const Transfer = z.object({ queueId: z.string().uuid().optional(), userId: z.str
   .refine((v) => !!v.queueId !== !!v.userId, 'Give exactly one of queueId or userId');
 
 export function registerRouting(app: FastifyInstance) {
+  // A consumer, not part of the router loop, so the release also happens where routing runs elsewhere.
+  on('akili.agent.state.changed', 'svc-routing.release-on-offline', async (e) => {
+    if (e.data.state !== 'offline') return;
+    if (await releaseAgentWork(e.tenantId, e.data.userId)) await routeTenant(e.tenantId, app.log);
+  });
   app.post('/v1/work-items/:id/accept', async (req) => {
     const p = requireUser(req);
     const { id } = req.params as { id: string };
@@ -230,6 +262,11 @@ export function registerRouting(app: FastifyInstance) {
       const w = (await tx.query(`select * from app.work_item where id = $1 for update`, [id])).rows[0];
       if (!w) throw notFound('Work item');
       if (w.assigned_user_id !== p.userId && p.role === 'agent') throw conflict('Only the assigned agent can transfer this');
+      // The target must be able to see this work: an active colleague with access to the organisation, or a queue in scope.
+      if (body.userId && !(await eligibleUser(tx, body.userId, w.organization_id)))
+        throw unprocessable('not_eligible', 'That person cannot take work for this organisation');
+      if (body.queueId && !(await tx.query(`select 1 from app.queue where id = $1 and organization_id = $2`, [body.queueId, w.organization_id])).rows[0])
+        throw unprocessable('not_eligible', 'That queue does not belong to this organisation');
       if (body.note) await addMessage(tx, ctx, { conversationId: w.conversation_id, role: 'human_agent', kind: 'note', body: body.note, authorUserId: p.userId, authorName: p.name });
       if (body.queueId) {
         await tx.query(`update app.work_item set state = 'pending', queue_id = $2, assigned_user_id = null, rejected_by = '{}' where id = $1`, [id, body.queueId]);
@@ -258,6 +295,22 @@ export function registerRouting(app: FastifyInstance) {
 export const SL_THRESHOLD_S = 60;
 
 /** Each queue right now and so far today (UTC): waiting, staffing, offered, answered in time, abandoned. */
+/** Abandons this quick are misdials or reloads: counted apart and left out of service level, on the floor and in reports alike. */
+const SHORT_ABANDON_S = 5;
+
+/**
+ * One definition of abandonment and service level for every read model over work items (alias `a`):
+ * abandoned, short_abandons, sl_eligible (answered, or abandoned after the short-abandon window), sl_met.
+ */
+function slFacts(a: string) {
+  const unanswered = `${a}.state in ('done', 'abandoned') and ${a}.first_assigned_at is null`;
+  const short = `coalesce(${a}.closed_at, now()) - ${a}.enqueued_at <= make_interval(secs => ${SHORT_ABANDON_S})`;
+  return `count(*) filter (where ${unanswered} and not (${short}))::int as abandoned,
+       count(*) filter (where ${unanswered} and ${short})::int as short_abandons,
+       count(*) filter (where ${a}.first_assigned_at is not null or (${unanswered} and not (${short})))::int as sl_eligible,
+       count(*) filter (where ${a}.first_assigned_at - ${a}.enqueued_at <= make_interval(secs => ${SL_THRESHOLD_S}))::int as sl_met`;
+}
+
 export async function queueFloor(tx: Tx) {
   return (await tx.query(
     `select q.id, q.name, q.organization_id, q.channels, q.language,
@@ -277,9 +330,7 @@ export async function queueFloor(tx: Tx) {
      left join lateral (
        select count(*)::int as offered,
               count(*) filter (where x.first_assigned_at is not null)::int as handled,
-              count(*) filter (where x.state in ('done', 'abandoned') and x.first_assigned_at is null)::int as abandoned,
-              count(*) filter (where x.first_assigned_at is not null or x.state in ('done', 'abandoned'))::int as sl_eligible,
-              count(*) filter (where x.first_assigned_at is not null and x.first_assigned_at - x.enqueued_at <= make_interval(secs => ${SL_THRESHOLD_S}))::int as sl_met,
+              ${slFacts('x')},
               coalesce(avg(extract(epoch from x.first_assigned_at - x.enqueued_at)) filter (where x.first_assigned_at is not null), 0)::float as asa_s
        from app.work_item x where x.queue_id = q.id and x.enqueued_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC') t on true
      group by q.id, t.offered, t.handled, t.abandoned, t.sl_eligible, t.sl_met, t.asa_s order by q.name`)).rows;
@@ -290,10 +341,7 @@ export async function dailyRoutingFacts(tx: Tx, from: Date) {
   return (await tx.query(
     `select date_trunc('day', w.enqueued_at at time zone 'UTC') as day, w.organization_id,
        case w.type when 'email' then 'email' else coalesce(w.routing_context->>'channel', 'web_chat') end as channel,
-       count(*) filter (where w.state in ('done', 'abandoned') and w.first_assigned_at is null and w.closed_at - w.enqueued_at > interval '5 seconds')::int as abandoned,
-       count(*) filter (where w.state in ('done', 'abandoned') and w.first_assigned_at is null and w.closed_at - w.enqueued_at <= interval '5 seconds')::int as short_abandons,
-       count(*) filter (where w.first_assigned_at is not null or w.state in ('done', 'abandoned'))::int as sl_eligible,
-       count(*) filter (where w.first_assigned_at - w.enqueued_at <= make_interval(secs => ${SL_THRESHOLD_S}))::int as sl_met
+       ${slFacts('w')}
      from app.work_item w where w.enqueued_at >= $1 group by 1, 2, 3`, [from])).rows;
 }
 

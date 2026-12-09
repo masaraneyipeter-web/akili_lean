@@ -81,6 +81,10 @@ describe('web chat → agent desktop', () => {
     const dup = await app.inject({ method: 'POST', url: `/v1/conversations/${conversationId}/messages`, headers: { ...staff(org), 'idempotency-key': 'r1' },
       payload: { text: 'Hi Amina, I can help with that.' } });
     expect(dup.json().id).toBe(reply.json().id);
+    // The same key with a different body is a mistake, not a retry.
+    const reused = await app.inject({ method: 'POST', url: `/v1/conversations/${conversationId}/messages`, headers: { ...staff(org), 'idempotency-key': 'r1' },
+      payload: { text: 'Something else entirely' } });
+    expect(reused.json().error.code).toBe('idempotency_key_reused');
     await app.inject({ method: 'POST', url: `/v1/conversations/${conversationId}/messages`, headers: staff(org), payload: { text: 'Customer seems upset', internal: true } });
 
     const seen = await app.inject({ method: 'GET', url: '/v1/widget/messages', headers: { 'x-akili-visitor': token } });

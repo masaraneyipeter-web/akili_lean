@@ -35,6 +35,12 @@ AKILI talks to Meta directly, with no BSP in between, so there is no per-message
    ```
 
    The token is encrypted with `AKILI_SECRET_KEY` and never returned. To replace it, send `PATCH /v1/channels/:id` with a new `accessToken`.
+
+   Checks that stop one customer acting on another's number:
+   - The `address` is the numeric phone_number_id. Anything else is refused.
+   - Every number needs its own `accessToken`. There is no shared platform token.
+   - AKILI asks Meta whether that token can see that number, and refuses the connection (`whatsapp_unverified`) if it cannot. A replacement token is checked the same way.
+   - The address of an existing connection cannot be changed. Connect a different number as a new connection.
 4. **Add the templates.** List each template Meta approved under `config.templates`. The Agent Desktop offers only approved templates once the 24-hour window has closed, and the server refuses to send any other template.
 
 ### What agents see
@@ -61,7 +67,8 @@ AKILI talks to Meta directly, with no BSP in between, so there is no per-message
 
    The secret must equal `EMAIL_INBOUND_SECRET` on the server. Set `AKILI_INBOUND_URL` in `wrangler.toml`. Set `FALLBACK_ADDRESS` too, so a message the platform cannot take is forwarded, not lost.
 3. **Point the address at the Worker.** In Email Routing, add a rule that sends the address to the `akili-inbound-email` Worker.
-4. **Create the connection:**
+4. **Verify the domain for the tenant** (operator step, once per domain): see "Onboarding a paying customer" in [deploy.md](deploy.md). Without it the connection is refused (`email_domain_unverified`), so one customer cannot take, or send as, another's address. A tenant may still use `<slug>@` or `<slug>-anything@` on your own inbound domain (`EMAIL_INBOUND_DOMAIN`) without verification.
+5. **Create the connection:**
 
    ```http
    POST /v1/channels
@@ -72,6 +79,8 @@ AKILI talks to Meta directly, with no BSP in between, so there is no per-message
 **What happens to inbound mail:**
 
 - **Threading.** Replies join their conversation through `In-Reply-To` and `References`. A reply to a closed conversation opens a new conversation in the same thread.
+  - A reply joins only if it comes from that conversation's customer, so someone who quotes the thread cannot write into another customer's history.
+  - The Worker passes on Cloudflare's SPF, DKIM and DMARC verdict. Mail that fails it never joins an existing thread, and agents see a note telling them to verify the sender before sharing account details.
 - **Quoted text.** The quoted history under "On … wrote:" is removed.
 - **Ignored mail.** Auto-replies, bounces and mailing-list mail are ignored, so the AI never answers an out-of-office message.
 - **Card numbers.** Card numbers are replaced by their last four digits before anything is stored.
@@ -85,8 +94,10 @@ Set `SMTP_URL`, for example:
 
 **Sender address:**
 
-- The From address is `config.fromAddress`, or the connection address if that isn't set. Your SMTP provider must have that domain verified: SPF and DKIM records, and with SES a verified identity.
-- If the customer cannot change their DNS, send from a subdomain you control and set `fromAddress` to it. Replies still arrive, because the Worker routes them.
+- The From address is `config.fromAddress`, or the connection address if that isn't set.
+- Both must be on a domain verified for the tenant, or on your own inbound domain under its slug.
+- Your SMTP provider must also have that domain verified: SPF and DKIM records, and with SES a verified identity.
+- If the customer cannot change their DNS, use an address on your own inbound domain under the tenant's slug (for example `nyota-support@in.example.com`). Replies still arrive, because the Worker routes them.
 
 **What goes out:**
 

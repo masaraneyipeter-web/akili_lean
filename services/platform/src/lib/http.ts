@@ -2,7 +2,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { z } from 'zod';
 import { sha256 } from './crypto';
 import { systemQuery, withTenant, type TenantContext } from './db';
-import { badRequest, forbidden, unauthorized } from './errors';
+import { badRequest, conflict, forbidden, unauthorized, unprocessable } from './errors';
 
 export type Role = 'agent' | 'supervisor' | 'admin';
 
@@ -29,10 +29,20 @@ export const SESSION_COOKIE = 'akili_session';
 
 /** Resolves the caller from the session cookie or a bearer token. Never throws; routes decide. */
 export async function authenticate(req: FastifyRequest): Promise<Principal | undefined> {
+  const hash = sessionTokenHash(req);
+  return hash ? principalForSession(hash) : undefined;
+}
+
+/** The hash of the request's session token (bearer or cookie), the key sessions are stored under. */
+export function sessionTokenHash(req: FastifyRequest): Buffer | undefined {
   const header = req.headers.authorization;
   const token = header?.startsWith('Bearer ') ? header.slice(7) : req.cookies?.[SESSION_COOKIE];
-  if (!token) return undefined;
-  const { rows } = await systemQuery(`select * from platform.auth_session($1)`, [sha256(token)]);
+  return token ? sha256(token) : undefined;
+}
+
+/** The session's current principal, or undefined once it is revoked, expired or its user suspended. */
+export async function principalForSession(tokenHash: Buffer): Promise<Principal | undefined> {
+  const { rows } = await systemQuery(`select * from platform.auth_session($1)`, [tokenHash]);
   const r = rows[0];
   if (!r) return undefined;
   return {
@@ -95,33 +105,53 @@ export async function idempotent<T>(req: FastifyRequest, reply: FastifyReply, ct
     reply.code(r.status ?? 200);
     return r.body;
   }
-  const route = `${req.method} ${req.routeOptions.url}`;
-  const prior = await withTenant(ctx, (tx) =>
-    tx.query(`select status_code, response from app.idempotency_key where tenant_id = $1 and key = $2 and route = $3`, [ctx.tenantId, key, route]));
-  if (prior.rows[0]) {
-    reply.code(prior.rows[0].status_code).header('idempotent-replayed', 'true');
-    return prior.rows[0].response;
+  if (key.length > 200) throw badRequest('Idempotency-Key is too long');
+  // Scoped to the caller and the concrete resource; the body must match too.
+  const route = `${req.method} ${req.url.split('?')[0]}`;
+  const userId = ctx.userId ?? null;
+  const requestHash = sha256(JSON.stringify(req.body ?? null));
+  const scope = `tenant_id = $1 and coalesce(user_id, '00000000-0000-0000-0000-000000000000'::uuid) = coalesce($2::uuid, '00000000-0000-0000-0000-000000000000'::uuid) and key = $3 and route = $4`;
+  const reserved = await withTenant(ctx, async (tx) => {
+    // A reservation left by a crash stops blocking after two minutes.
+    await tx.query(`delete from app.idempotency_key where ${scope} and status_code is null and created_at < now() - interval '2 minutes'`, [ctx.tenantId, userId, key, route]);
+    const ins = await tx.query(
+      `insert into app.idempotency_key (tenant_id, organization_id, key, user_id, route, request_hash) values ($1, $5, $3, $2, $4, $6)
+       on conflict do nothing returning id`, [ctx.tenantId, userId, key, route, orgId, requestHash]);
+    if (ins.rows[0]) return ins.rows[0].id as string;
+    const prior = (await tx.query(`select status_code, response, request_hash from app.idempotency_key where ${scope}`, [ctx.tenantId, userId, key, route])).rows[0];
+    if (prior?.request_hash && !requestHash.equals(prior.request_hash))
+      throw unprocessable('idempotency_key_reused', 'This Idempotency-Key was already used for a different request');
+    if (!prior || prior.status_code == null) throw conflict('The same request is still being processed');
+    reply.code(prior.status_code).header('idempotent-replayed', 'true');
+    return { replay: prior.response as T };
+  });
+  if (typeof reserved !== 'string') return reserved.replay;
+  let r: { status?: number; body: T };
+  try {
+    r = await fn();
+  } catch (e) {
+    await withTenant(ctx, (tx) => tx.query(`delete from app.idempotency_key where id = $1`, [reserved])).catch(() => {});
+    throw e;
   }
-  const r = await fn();
-  await withTenant(ctx, (tx) =>
-    tx.query(`insert into app.idempotency_key (tenant_id, organization_id, key, user_id, route, status_code, response)
-              values ($1, $2, $3, $4, $5, $6, $7) on conflict do nothing`,
-      [ctx.tenantId, orgId, key, ctx.userId ?? null, route, r.status ?? 200, JSON.stringify(r.body ?? null)]));
+  await withTenant(ctx, (tx) => tx.query(`update app.idempotency_key set status_code = $2, response = $3 where id = $1`,
+    [reserved, r.status ?? 200, JSON.stringify(r.body ?? null)]));
   reply.code(r.status ?? 200);
   return r.body;
 }
 
 /** Small in-memory token bucket per key: enough for one process (ADR-017). */
 const buckets = new Map<string, { tokens: number; at: number }>();
-export function rateLimit(key: string, perMinute: number): boolean {
+export function rateLimit(key: string, limit: number, windowMs = 60_000): boolean {
   const now = Date.now();
-  const b = buckets.get(key) ?? { tokens: perMinute, at: now };
-  b.tokens = Math.min(perMinute, b.tokens + ((now - b.at) / 60_000) * perMinute);
+  const b = buckets.get(key) ?? { tokens: limit, at: now };
+  b.tokens = Math.min(limit, b.tokens + ((now - b.at) / windowMs) * limit);
   b.at = now;
+  buckets.delete(key); // re-insert so the Map's order is least recently used first
   if (b.tokens < 1) { buckets.set(key, b); return false; }
   b.tokens -= 1;
   buckets.set(key, b);
-  if (buckets.size > 50_000) buckets.clear();
+  // Bounded memory: drop the least recently used keys, never everyone's (a flood must not reset other buckets).
+  if (buckets.size > 50_000) for (const k of buckets.keys()) { buckets.delete(k); if (buckets.size <= 45_000) break; }
   return true;
 }
 

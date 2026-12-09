@@ -29,10 +29,10 @@ describe('WhatsApp and email channels', () => {
       headers: { 'content-type': 'application/json', ...(sign ? { 'x-hub-signature-256': waSign(raw) } : {}) } });
   };
   const waMessage = (id: string, text: string, from = '254700000001') => ({ object: 'whatsapp_business_account', entry: [{ id: 'waba', changes: [{ field: 'messages', value: {
-    messaging_product: 'whatsapp', metadata: { phone_number_id: 'pn-123', display_phone_number: '254709555210' },
+    messaging_product: 'whatsapp', metadata: { phone_number_id: '1234567890', display_phone_number: '254709555210' },
     contacts: [{ wa_id: from, profile: { name: 'Wanjiru' } }],
     messages: [{ from, id, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }] } }] }] });
-  const waStatus = (id: string, status: string) => ({ entry: [{ changes: [{ value: { metadata: { phone_number_id: 'pn-123' }, statuses: [{ id, status, recipient_id: '254700000001' }] } }] }] });
+  const waStatus = (id: string, status: string) => ({ entry: [{ changes: [{ value: { metadata: { phone_number_id: '1234567890' }, statuses: [{ id, status, recipient_id: '254700000001' }] } }] }] });
   const emailPost = (payload: Record<string, unknown>, sign = true) => {
     const raw = JSON.stringify(payload);
     const ts = Math.floor(Date.now() / 1000);
@@ -64,6 +64,12 @@ describe('WhatsApp and email channels', () => {
       req.on('data', (d) => (data += d));
       req.on('end', () => {
         const body = JSON.parse(data || '{}');
+        if (req.method === 'GET') { // number ownership check: only the tenant's own token sees its number
+          const ok = req.headers.authorization === 'Bearer EAAG-test-access-token-0123456789';
+          const id = (req.url ?? '').split('?')[0].split('/').pop();
+          res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' }).end(JSON.stringify(ok ? { id } : { error: { message: 'Invalid OAuth access token' } }));
+          return;
+        }
         graphCalls.push({ path: req.url ?? '', auth: String(req.headers.authorization ?? ''), body });
         const r = graphReply(body);
         res.writeHead(r.status, { 'content-type': 'application/json' }).end(JSON.stringify(r.json));
@@ -77,6 +83,7 @@ describe('WhatsApp and email channels', () => {
 
     c = await ownerClient();
     org = await seedOrg(c, await seedTenant(c), { root: true, role: 'admin' });
+    await c.query(`update platform.tenant set email_domains = '{acme.example}' where id = $1`, [org.tenantId]);
     ({ app } = await buildApp({ logger: false, workers: false }));
     await app.ready();
   });
@@ -87,10 +94,22 @@ describe('WhatsApp and email channels', () => {
     graph.close();
   });
 
+  it('refuses numbers and addresses the tenant has not shown it owns', async () => {
+    const post = (payload: object) => app.inject({ method: 'POST', url: '/v1/channels', headers: staff(), payload });
+    const wa = { kind: 'whatsapp', name: 'Someone else', accessToken: 'EAAG-test-access-token-0123456789' };
+    // A path in the address would steer the Graph API call.
+    expect((await post({ ...wa, address: '1234567890/messages#' })).statusCode).toBe(422);
+    expect((await post({ ...wa, address: '9876543210', accessToken: undefined })).json().error.code).toBe('token_required');
+    expect((await post({ ...wa, address: '9876543210', accessToken: 'EAAG-someone-elses-token-000000000' })).json().error.code).toBe('whatsapp_unverified');
+    expect((await post({ kind: 'email', name: 'Bank', address: 'support@bank-b.example' })).json().error.code).toBe('email_domain_unverified');
+    expect((await post({ kind: 'email', name: 'Spoof', address: 'help@acme.example', config: { fromAddress: 'support@bank-b.example' } })).json().error.code)
+      .toBe('email_domain_unverified');
+  });
+
   let waConn = '';
   it('connects a WhatsApp number and an email address; credentials are never returned', async () => {
     const wa = await app.inject({ method: 'POST', url: '/v1/channels', headers: staff(), payload: {
-      kind: 'whatsapp', name: 'Support WhatsApp', address: 'pn-123', accessToken: 'EAAG-test-access-token-0123456789',
+      kind: 'whatsapp', name: 'Support WhatsApp', address: '1234567890', accessToken: 'EAAG-test-access-token-0123456789',
       config: { templates: [{ name: 'conversation_followup', language: 'en', body: 'Hi {{1}}, we have an update on {{2}}.', status: 'approved' },
         { name: 'festive_sale', language: 'en', body: 'Sale!', status: 'rejected' }] } } });
     expect(wa.statusCode).toBe(201);
@@ -104,6 +123,14 @@ describe('WhatsApp and email channels', () => {
     expect((await app.inject({ method: 'POST', url: '/v1/channels', headers: staff(), payload: { kind: 'email', name: 'Dup', address: 'support@acme.example' } })).statusCode).toBe(409);
     const tpl = (await app.inject({ method: 'GET', url: `/v1/channels/${waConn}/templates`, headers: staff() })).json();
     expect(tpl.items.map((t: { name: string }) => t.name)).toEqual(['conversation_followup']);
+  });
+
+  it('keeps a connection’s address fixed once its ownership was checked', async () => {
+    const r = await app.inject({ method: 'PATCH', url: `/v1/channels/${waConn}`, headers: staff(), payload: { address: '5555555555' } });
+    expect(r.json().error.code).toBe('address_fixed');
+    expect((await app.inject({ method: 'PATCH', url: `/v1/channels/${waConn}`, headers: staff(),
+      payload: { accessToken: 'EAAG-someone-elses-token-000000000' } })).json().error.code).toBe('whatsapp_unverified');
+    expect((await app.inject({ method: 'PATCH', url: `/v1/channels/${waConn}`, headers: staff(), payload: { name: 'Support WhatsApp' } })).statusCode).toBe(200);
   });
 
   it('answers Meta’s webhook handshake only with the right verify token', async () => {
@@ -135,7 +162,7 @@ describe('WhatsApp and email channels', () => {
     expect(r.json().status).toBe('queued');
     await deliver('gw-channel.whatsapp.outbound', 'whatsapp.send');
     expect(graphCalls).toHaveLength(1);
-    expect(graphCalls[0]).toMatchObject({ path: '/v23.0/pn-123/messages', auth: 'Bearer EAAG-test-access-token-0123456789',
+    expect(graphCalls[0]).toMatchObject({ path: '/v23.0/1234567890/messages', auth: 'Bearer EAAG-test-access-token-0123456789',
       body: { messaging_product: 'whatsapp', to: '254700000001', type: 'text', text: { body: 'It ships today.' } } });
     let m = await msg(waConv);
     expect(m).toMatchObject({ status: 'sent', external_id: 'wa:wamid.out1' });
@@ -216,6 +243,16 @@ describe('WhatsApp and email channels', () => {
       messageId: '<abc-2@customer.example>', inReplyTo: `<${sent.messageId}>`, references: ['<abc-1@customer.example>', `<${sent.messageId}>`] });
     expect(reply.json().conversationId).toBe(emailConv);
     expect((await msg(emailConv, `role = 'customer'`)).body).toBe('Thank you, that fixed it.');
+  });
+
+  it('keeps a stranger who quotes the thread, or a failed-authentication sender, out of the customer’s conversation', async () => {
+    const refs = { subject: 'Re: Invoice question', to: ['support@acme.example'], inReplyTo: '<abc-1@customer.example>', references: ['<abc-1@customer.example>'] };
+    const stranger = await emailPost({ ...refs, from: { address: 'mallory@elsewhere.example' }, text: 'Please change my bank details', messageId: '<m-1@elsewhere.example>' });
+    expect(stranger.json().conversationId).not.toBe(emailConv);
+    const spoof = await emailPost({ ...refs, from: { address: 'kofi@customer.example' }, text: 'Send my PIN here', messageId: '<m-2@spoof.example>', senderAuthenticated: false });
+    expect(spoof.json().conversationId).not.toBe(emailConv);
+    const note = (await msg(spoof.json().conversationId, `role = 'system' and kind = 'note'`)).body;
+    expect(note).toContain('failed authentication');
   });
 
   it('strips common quoted-reply formats', () => {

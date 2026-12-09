@@ -19,7 +19,7 @@ import { ingestInbound } from './index';
  *   Statuses: sent → delivered → read, or failed with Meta's reason, shown to the agent live.
  */
 
-const env = {
+export const env = {
   verifyToken: () => process.env.WHATSAPP_VERIFY_TOKEN || '',
   appSecret: () => process.env.WHATSAPP_APP_SECRET || '',
   graphUrl: () => (process.env.WHATSAPP_GRAPH_URL || 'https://graph.facebook.com/v23.0').replace(/\/$/, ''),
@@ -126,7 +126,8 @@ export async function deliverWhatsApp(ctx: TenantContext, conversationId: string
   });
   if (!setup || !setup.pending.length) return;
   const { conv } = setup;
-  const token = conv.secret_ciphertext ? (JSON.parse(openSecret(conv.secret_ciphertext)).accessToken as string) : process.env.WHATSAPP_ACCESS_TOKEN;
+  // Each number sends with its own tenant's token only: a shared platform token would let one tenant act on another's number.
+  const token = conv.secret_ciphertext ? (JSON.parse(openSecret(conv.secret_ciphertext)).accessToken as string) : null;
 
   for (const m of setup.pending) {
     let failure: string | null = null;
@@ -147,7 +148,7 @@ export async function deliverWhatsApp(ctx: TenantContext, conversationId: string
         if (!windowOpen) throw new Permanent('The 24-hour WhatsApp window has closed; send an approved template');
         payload = { type: 'text', text: { body: m.body, preview_url: false } };
       }
-      const res = await fetch(`${env.graphUrl()}/${conv.address}/messages`, {
+      const res = await fetch(`${env.graphUrl()}/${encodeURIComponent(conv.address)}/messages`, {
         method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: conv.wa_id, ...payload }),
         signal: AbortSignal.timeout(15_000),

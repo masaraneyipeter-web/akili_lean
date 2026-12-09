@@ -2,14 +2,17 @@ import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import { withTenant } from '../../lib/db';
 import { on, type DispatchedEvent } from '../../lib/events';
-import type { Principal } from '../../lib/http';
+import { principalForSession, sessionTokenHash, type Principal } from '../../lib/http';
 import { messageDto } from '../svc-conversation';
 
 /**
  * WebSocket fan-out hub (svc-realtime). One process (ADR-017), so the hub is in memory.
  * Staff sockets are keyed by user; widget sockets by conversation.
  */
-interface StaffSocket { ws: WebSocket; p: Principal }
+/** `p` is refreshed from the session while the socket is open, so role and organisation changes apply to live fan-out. */
+interface StaffSocket { ws: WebSocket; p: Principal; tokenHash: Buffer }
+/** How often open staff sockets re-check their session (revoked, suspended, demoted, organisations removed). */
+const RECHECK_MS = 30_000;
 const staff = new Map<string, Set<StaffSocket>>();          // userId -> sockets
 const widgets = new Map<string, Set<WebSocket>>();          // conversationId -> sockets
 type Inbound = (p: Principal, msg: any) => void;
@@ -34,6 +37,18 @@ export const realtime = {
     for (const ws of widgets.get(conversationId) ?? []) send(ws, payload);
   },
   isOnline: (userId: string) => (staff.get(userId)?.size ?? 0) > 0,
+  /** Ends a user's live sockets now (suspended, signed out everywhere, two-factor reset), or only one session's. */
+  disconnect(userId: string, sessionId?: string) {
+    for (const s of staff.get(userId) ?? []) if (!sessionId || s.p.sessionId === sessionId) s.ws.close(4401, 'session ended');
+  },
+  /** Re-reads every open staff socket's session; closes the ones that no longer authenticate. */
+  async recheck() {
+    for (const set of [...staff.values()]) for (const s of [...set]) {
+      const fresh = await principalForSession(s.tokenHash).catch(() => s.p); // a database blip is not a sign-out
+      if (!fresh || fresh.userId !== s.p.userId) s.ws.close(4401, 'session ended');
+      else s.p = fresh;
+    }
+  },
   onStaffMessage: (fn: Inbound) => inboundHandlers.push(fn),
   onStaffDisconnect: (fn: (p: Principal) => void) => disconnectHandlers.push(fn),
   onWidgetMessage: (fn: WidgetInbound) => widgetInbound.push(fn),
@@ -49,8 +64,9 @@ export const realtime = {
 export function registerRealtime(app: FastifyInstance) {
   app.get('/v1/stream', { websocket: true }, (socket, req) => {
     const p = req.principal;
-    if (!p) { socket.close(4401, 'unauthorized'); return; }
-    const entry = { ws: socket, p };
+    const tokenHash = sessionTokenHash(req);
+    if (!p || !tokenHash) { socket.close(4401, 'unauthorized'); return; }
+    const entry: StaffSocket = { ws: socket, p, tokenHash };
     const set = staff.get(p.userId) ?? new Set();
     set.add(entry);
     staff.set(p.userId, set);
@@ -59,14 +75,17 @@ export function registerRealtime(app: FastifyInstance) {
       try {
         const msg = JSON.parse(String(raw));
         if (msg?.type === 'ping') return send(socket, { type: 'pong' });
-        inboundHandlers.forEach((f) => f(p, msg));
+        inboundHandlers.forEach((f) => f(entry.p, msg));
       } catch { /* malformed frames are ignored */ }
     });
     socket.on('close', () => {
       set.delete(entry);
-      if (!set.size) { staff.delete(p.userId); disconnectHandlers.forEach((f) => f(p)); }
+      if (!set.size) { staff.delete(p.userId); disconnectHandlers.forEach((f) => f(entry.p)); }
     });
   });
+  const timer = setInterval(() => void realtime.recheck(), RECHECK_MS);
+  timer.unref();
+  app.addHook('onClose', async () => clearInterval(timer));
 
   // Conversation events → desktop, supervisors and the widget.
   on('*', 'svc-realtime.fanout', async (e: DispatchedEvent) => {
