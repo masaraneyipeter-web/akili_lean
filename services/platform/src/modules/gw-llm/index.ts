@@ -54,8 +54,8 @@ export function costUsd(model: string, u: LlmResponse['usage']) {
 }
 
 export function modelFor(route: string) {
-  if (route === 'standard') return process.env.AKILI_LLM_MODEL_STANDARD ?? 'claude-opus-5-5';
-  if (route === 'economy') return process.env.AKILI_LLM_MODEL_ECONOMY ?? 'claude-haiku-5-5';
+  if (route === 'standard') return process.env.AKILI_LLM_MODEL_STANDARD || 'claude-opus-5-5';
+  if (route === 'economy') return process.env.AKILI_LLM_MODEL_ECONOMY || 'claude-haiku-5-5';
   return route; // an explicit model id chosen by an admin
 }
 
@@ -105,7 +105,7 @@ let provider: Provider | null | undefined;
 /** AKILI_LLM_PROVIDER: anthropic | scripted | off. Default: anthropic when a key is configured, otherwise off. */
 export function llmProvider(): Provider | null {
   if (provider !== undefined) return provider;
-  const want = process.env.AKILI_LLM_PROVIDER ?? (process.env.ANTHROPIC_API_KEY ? 'anthropic' : 'off');
+  const want = process.env.AKILI_LLM_PROVIDER || (process.env.ANTHROPIC_API_KEY ? 'anthropic' : 'off');
   provider = want === 'anthropic' ? new AnthropicProvider() : want === 'scripted' ? new ScriptedProvider() : null;
   return provider;
 }

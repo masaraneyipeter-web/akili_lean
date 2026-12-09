@@ -14,7 +14,7 @@ export type Tx = pg.PoolClient;
 let pool: pg.Pool | undefined;
 
 export function appPool(): pg.Pool {
-  pool ??= new pg.Pool({ connectionString: config.databaseUrl(), max: Number(process.env.DB_POOL_MAX ?? 10) });
+  pool ??= new pg.Pool({ connectionString: config.databaseUrl(), max: Number(process.env.DB_POOL_MAX || 10) });
   return pool;
 }
 

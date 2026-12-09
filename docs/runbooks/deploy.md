@@ -1,0 +1,136 @@
+# Deploying AKILI (lean footprint)
+
+One small server runs everything: Postgres, the platform, and Caddy (TLS and the three staff apps). Backups go to Cloudflare R2 every night. This follows ADR-017.
+
+## What it costs to run
+
+These are list prices at the time of writing. Check them before you sign up.
+
+| Item | Choice | Approximate cost |
+|---|---|---|
+| Server | Hetzner CX32 (4 vCPU, 8 GB) or a similar VPS. A CX22 (2 vCPU, 4 GB) also works for the first few small customers. | €5–8 a month |
+| Domain | Any registrar | €10–15 a year |
+| DNS, email receiving, email worker | Cloudflare free plan (Email Routing and Workers free tier) | Free |
+| Backups | Cloudflare R2: 10 GB storage free, no egress fees | Free at this size |
+| Sending email | Amazon SES ($0.10 per 1,000) or Brevo's free tier (300 a day) | A few dollars a month |
+| AI | Anthropic API, billed per token. The admin sets a monthly budget per AI agent, and the AI hands over to people when it is used up. | Depends on volume |
+| WhatsApp | Meta Cloud API direct. Replies within 24 hours of the customer's message are free; Meta charges per template message. | Pass-through |
+
+The fixed cost is about **€8–12 a month** before AI and messaging usage.
+
+## What you need first
+
+- A domain, with its DNS on Cloudflare.
+- A server running Ubuntu 24.04 with a public IPv4 address.
+- An Anthropic API key. Without one, the AI stays off and every conversation goes to people.
+- An SMTP account (SES or Brevo) for email replies and invitations.
+- A Cloudflare R2 bucket and an API token that can write to it.
+- For WhatsApp, a Meta app. See [channels.md](channels.md).
+
+## First install
+
+1. **Point DNS at the server.** Create an `A` record, for example `support.example.com`, pointing at the server's IP. Set it to *DNS only* (grey cloud), so Caddy can get its own certificate.
+
+2. **Prepare the server.** As root:
+
+   ```bash
+   apt-get update && apt-get -y upgrade && apt-get -y install unattended-upgrades ufw git
+   ```
+
+   ```bash
+   ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp && ufw --force enable
+   ```
+
+   ```bash
+   curl -fsSL https://get.docker.com | sh
+   ```
+
+   Use SSH keys only: set `PasswordAuthentication no` in `/etc/ssh/sshd_config`, then `systemctl reload ssh`.
+
+3. **Get the code and the secret file.**
+
+   ```bash
+   git clone https://github.com/masaraneyipeter-web/akili_lean.git /opt/akili && cd /opt/akili/infra
+   ```
+
+   ```bash
+   cp .env.example .env && chmod 600 .env
+   ```
+
+   Fill in `.env`. Each comment there says how to generate the value. Keep `BACKUP_PASSPHRASE` in a password manager as well: without it, no backup can be restored.
+
+4. **Start it.**
+
+   ```bash
+   docker compose --env-file .env up -d --build
+   ```
+
+   The first build takes a few minutes. Compose starts Postgres, runs the migrations, and then starts the platform and Caddy. Check it:
+
+   ```bash
+   docker compose ps && curl -fsS https://support.example.com/healthz
+   ```
+
+5. **Set up inbound email.** Deploy the Cloudflare Email Worker in `infra/cloudflare/email-worker` and route each support address to it. See [channels.md](channels.md).
+
+6. **Watch it from outside.** Add a free uptime check (for example UptimeRobot or Better Stack) on `https://<domain>/healthz`, alerting your phone.
+
+## Onboarding a paying customer
+
+Each customer is a tenant. One command creates a working tenant: a brand organisation, 24/7 hours, a default SLA policy, a "General" queue, a web chat widget, an AI agent in draft, dispositions, and an invitation for their first admin.
+
+```bash
+docker compose --env-file .env exec platform node dist/provision.js --slug acme --name "Acme Ltd" --admin-email ops@acme.example --admin-name "Jane Doe" --brand "Acme" --timezone Africa/Nairobi
+```
+
+It prints JSON with:
+
+- `inviteUrl`: the admin's one-time link (valid 7 days). If SMTP is set up it is also emailed (`"emailed": true`). Treat it like a password: send it only to that person.
+- `embed`: the `<script>` tag for the customer's website.
+
+Then the customer's admin, in the Admin Console (`https://<domain>/admin/`):
+
+1. Accepts the invitation and sets a password.
+2. Invites their agents and supervisors (*Users*). Each gets an email with their own link.
+3. Adds knowledge articles (*Knowledge*). The AI answers only from published articles.
+4. Reviews the AI agent (*AI agents*): name, disclosure, budget, model route, confidence threshold. Then sets it live and publishes. Until then, every chat goes straight to people.
+5. Sets the widget's allowed domains and colours (*Channels → Web chat*), then pastes the snippet on their site.
+
+WhatsApp numbers and support email addresses are connected as described in [channels.md](channels.md).
+
+## Updating
+
+```bash
+cd /opt/akili && git pull && cd infra && docker compose --env-file .env up -d --build
+```
+
+Migrations are forward-only and run before the new platform starts. If a migration fails, the old platform keeps running. Read the `migrate` service's log, fix the problem, and run the command again.
+
+**Downtime:** the platform restarts in a few seconds. Open chats reconnect on their own, and messages typed in the widget during the restart are queued and sent when it is back.
+
+## Staging
+
+Run the same stack with its own `.env` on a second small server (a CX22 is enough), with its own domain, for example `staging.support.example.com`. Deploy there first, then to production. Do not run staging on the production server: both would need ports 80 and 443.
+
+## Day-to-day operations
+
+| Task | Command (in `/opt/akili/infra`) |
+|---|---|
+| Platform logs (JSON; never contains message text or secrets) | `docker compose logs -f --tail 200 platform` |
+| Is everything up? | `docker compose ps` |
+| Restart the platform | `docker compose restart platform` |
+| A database shell, as the owner (bypasses tenant isolation, so use it with care) | `docker compose exec postgres psql -U akili_owner akili` |
+| Run a backup now | `docker compose exec backup /opt/akili/backup.sh` |
+| Test the latest backup now | `docker compose exec backup /opt/akili/restore-test.sh` |
+
+Backups and restores: [backups.md](backups.md).
+
+## Security checklist
+
+- [ ] SSH keys only. Automatic security updates on (`unattended-upgrades`).
+- [ ] Only ports 22, 80 and 443 open. Postgres and the platform are reachable only inside Docker's network.
+- [ ] `infra/.env` is `chmod 600`, never committed, and its values are also stored in a password manager.
+- [ ] Admins turn on two-factor sign-in (TOTP): account menu → "Turn on two-factor sign-in". A person who loses their phone is reset by an admin (`POST /v1/users/:id/mfa/reset`, which also signs them out everywhere).
+- [ ] Every customer's admin has their own account. Never share accounts.
+- [ ] The weekly restore test has passed in the last 7 days (`docker compose logs backup | grep restore`).
+- [ ] Rotating `AKILI_SECRET_KEY` needs every WhatsApp token entered again, because those tokens are encrypted with it. Plan for that before you rotate.

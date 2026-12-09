@@ -33,7 +33,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 }
 
 export interface Me {
-  user: { id: string; name: string; email: string; role: 'agent' | 'supervisor' | 'admin' };
+  user: { id: string; name: string; email: string; role: 'agent' | 'supervisor' | 'admin'; mfaEnabled: boolean };
   tenant: { id: string; slug: string; name: string };
   organizations: { id: string; name: string; slug: string; isRoot: boolean; brandColor: string | null }[];
 }
@@ -42,6 +42,12 @@ export const getMe = () => api<Me>('GET', '/v1/me');
 /** Throws ApiError code 'mfa_required' when the account has MFA and no code was given. */
 export const signIn = (email: string, password: string, totp?: string) =>
   api<{ token: string }>('POST', '/v1/auth/login', { email, password, ...(totp ? { totp } : {}) });
+/** Finishes an invitation: sets the person's password and signs them in. */
+export const acceptInvite = (token: string, password: string) => api<{ token: string }>('POST', '/v1/auth/accept-invite', { token, password });
+/** Starts two-factor enrolment; refused (409) once it is on. */
+export const startMfa = () => api<{ secret: string; otpauthUrl: string }>('POST', '/v1/me/mfa/setup');
+/** The first code from the authenticator app switches two-factor on. */
+export const confirmMfa = (code: string) => api<{ mfaEnabled: true }>('POST', '/v1/me/mfa/confirm', { code });
 export const signOut = () => api('POST', '/v1/auth/logout').catch(() => {});
 
 type Frame = { type: string; [k: string]: any };

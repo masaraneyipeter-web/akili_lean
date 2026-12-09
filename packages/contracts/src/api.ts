@@ -38,6 +38,13 @@ export type ConfigWriteRequest = z.infer<typeof ConfigWriteRequest>;
 
 // ── svc-identity: invitations ───────────────────────────────────────────────────────────────────────
 
+/** POST /v1/me/mfa/confirm: the first code from the authenticator app switches two-factor sign-in on. */
+export const MfaConfirmRequest = z.object({ code: z.string().regex(/^\d{6}$/) });
+export type MfaConfirmRequest = z.infer<typeof MfaConfirmRequest>;
+/** POST /v1/me/mfa/setup: refused with 409 once two-factor is on. */
+export const MfaSetupResponse = z.object({ secret: z.string(), otpauthUrl: z.string() });
+export type MfaSetupResponse = z.infer<typeof MfaSetupResponse>;
+
 export const AcceptInviteRequest = z.object({
   token: z.string().min(20).max(200),
   password: z.string().min(12, 'Use at least 12 characters').max(200),

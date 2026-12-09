@@ -39,7 +39,7 @@ const InboundEmail = z.object({
 const bareId = (id: string) => id.trim().replace(/^<|>$/g, '').toLowerCase();
 
 function verifyInbound(req: FastifyRequest) {
-  const secret = process.env.EMAIL_INBOUND_SECRET ?? '';
+  const secret = process.env.EMAIL_INBOUND_SECRET || '';
   if (!secret) throw forbidden('Inbound email is not configured on this server');
   const ts = Number(req.headers['x-akili-timestamp']);
   if (!Number.isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > 300) throw forbidden('Stale or missing timestamp');
@@ -84,7 +84,7 @@ function mailer(): Transporter | null {
 export async function sendSystemEmail(m: { to: string; subject: string; text: string }): Promise<boolean> {
   const t = mailer();
   if (!t) return false;
-  const from = process.env.SYSTEM_EMAIL_FROM ?? `AKILI <no-reply@${new URL(config.publicUrl).hostname}>`;
+  const from = process.env.SYSTEM_EMAIL_FROM || `AKILI <no-reply@${new URL(config.publicUrl).hostname}>`;
   await t.sendMail({ from, to: m.to, subject: m.subject, text: m.text });
   if ((t.options as { jsonTransport?: boolean }).jsonTransport)
     capturedEmails.push({ from, to: m.to, subject: m.subject, text: m.text, messageId: '' });

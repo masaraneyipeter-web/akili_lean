@@ -5,7 +5,7 @@ import { hashPassword, newToken, newTotpSecret, sha256, verifyPassword, verifyTo
 import { systemQuery, withTenant } from '../../lib/db';
 import { ApiError, badRequest, conflict, notFound, unauthorized } from '../../lib/errors';
 import { ctxOf, orgFor, parse, rateLimit, requireUser, SESSION_COOKIE } from '../../lib/http';
-import { AcceptInviteRequest } from '@akili/contracts';
+import { AcceptInviteRequest, MfaConfirmRequest } from '@akili/contracts';
 import type { FastifyReply } from 'fastify';
 import { audit } from '../svc-audit';
 import { sendSystemEmail } from '../gw-channel/email';
@@ -98,10 +98,12 @@ export function registerIdentity(app: FastifyInstance) {
 
   app.get('/v1/me', async (req) => {
     const p = requireUser(req);
-    const orgs = await withTenant(ctxOf(req, p), (tx) =>
-      tx.query(`select id, name, slug, is_root, brand_color from app.organization order by is_root desc, name`));
+    const [orgs, mfa] = await withTenant(ctxOf(req, p), (tx) => Promise.all([
+      tx.query(`select id, name, slug, is_root, brand_color from app.organization order by is_root desc, name`),
+      tx.query(`select mfa_enabled from app.app_user where id = $1`, [p.userId]),
+    ]));
     return {
-      user: { id: p.userId, name: p.name, email: p.email, role: p.role },
+      user: { id: p.userId, name: p.name, email: p.email, role: p.role, mfaEnabled: !!mfa.rows[0]?.mfa_enabled },
       tenant: { id: p.tenantId, slug: p.tenantSlug, name: p.tenantName },
       organizations: orgs.rows.map((o) => ({ id: o.id, name: o.name, slug: o.slug, isRoot: o.is_root, brandColor: o.brand_color })),
     };
@@ -111,15 +113,17 @@ export function registerIdentity(app: FastifyInstance) {
   app.post('/v1/me/mfa/setup', async (req) => {
     const p = requireUser(req);
     const secret = newTotpSecret();
-    await withTenant({ tenantId: p.tenantId, orgIds: [p.homeOrg], userId: p.userId }, (tx) =>
-      tx.query(`update app.app_user set mfa_secret = $2, mfa_enabled = false where id = $1`, [p.userId, secret]));
+    // Starting again would switch two-factor off, so a stolen session cannot use this to strip it.
+    const { rowCount } = await withTenant({ tenantId: p.tenantId, orgIds: [p.homeOrg], userId: p.userId }, (tx) =>
+      tx.query(`update app.app_user set mfa_secret = $2 where id = $1 and not mfa_enabled`, [p.userId, secret]));
+    if (!rowCount) throw conflict('Two-factor sign-in is already on for this account');
     const label = encodeURIComponent(`AKILI:${p.email}`);
     return { secret, otpauthUrl: `otpauth://totp/${label}?secret=${secret}&issuer=AKILI` };
   });
 
   app.post('/v1/me/mfa/confirm', async (req) => {
     const p = requireUser(req);
-    const { code } = parse(z.object({ code: z.string().regex(/^\d{6}$/) }), req.body);
+    const { code } = parse(MfaConfirmRequest, req.body);
     const ctx = { tenantId: p.tenantId, orgIds: [p.homeOrg], userId: p.userId, traceId: req.id };
     return withTenant(ctx, async (tx) => {
       const { rows } = await tx.query(`select mfa_secret from app.app_user where id = $1`, [p.userId]);
@@ -185,6 +189,20 @@ export function registerIdentity(app: FastifyInstance) {
       return r;
     });
     return sendInvite(u, p.tenantName, invite.token);
+  });
+
+  // A person who lost their authenticator: two-factor goes off, their sessions end, and they set it up again.
+  app.post('/v1/users/:id/mfa/reset', async (req) => {
+    const p = requireUser(req, 'admin');
+    const { id } = req.params as { id: string };
+    const ctx = ctxOf(req, p);
+    return withTenant(ctx, async (tx) => {
+      const r = (await tx.query(`update app.app_user set mfa_enabled = false, mfa_secret = null where id = $1 returning *`, [id])).rows[0];
+      if (!r) throw notFound('User');
+      await tx.query(`update app.session set revoked_at = now() where user_id = $1 and revoked_at is null`, [id]);
+      await audit(tx, ctx, { organizationId: r.organization_id, action: 'user.mfa_reset', objectType: 'user', objectId: id });
+      return { mfaEnabled: false };
+    });
   });
 
   app.patch('/v1/users/:id', async (req) => {

@@ -20,9 +20,9 @@ import { ingestInbound } from './index';
  */
 
 const env = {
-  verifyToken: () => process.env.WHATSAPP_VERIFY_TOKEN ?? '',
-  appSecret: () => process.env.WHATSAPP_APP_SECRET ?? '',
-  graphUrl: () => (process.env.WHATSAPP_GRAPH_URL ?? 'https://graph.facebook.com/v23.0').replace(/\/$/, ''),
+  verifyToken: () => process.env.WHATSAPP_VERIFY_TOKEN || '',
+  appSecret: () => process.env.WHATSAPP_APP_SECRET || '',
+  graphUrl: () => (process.env.WHATSAPP_GRAPH_URL || 'https://graph.facebook.com/v23.0').replace(/\/$/, ''),
 };
 
 interface Conn { connectionId: string; tenantId: string; organizationId: string; defaultQueueId: string | null; config: any }

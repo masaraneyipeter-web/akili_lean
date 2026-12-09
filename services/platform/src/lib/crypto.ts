@@ -65,7 +65,7 @@ export function newTotpSecret(): string {
   return [...randomBytes(20)].map((b) => A[b % 32]).join('');
 }
 
-function base32Decode(s: string): Buffer {
+export function base32Decode(s: string): Buffer {
   const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
   let bits = '';
   for (const ch of s.replace(/=+$/, '').toUpperCase()) bits += A.indexOf(ch).toString(2).padStart(5, '0');

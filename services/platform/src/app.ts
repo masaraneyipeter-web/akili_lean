@@ -16,11 +16,15 @@ export interface BuildOptions {
 export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyInstance; worker?: Worker }> {
   const app = Fastify({
     logger: opts.logger === false ? false : {
-      level: process.env.LOG_LEVEL ?? 'info',
+      level: process.env.LOG_LEVEL || 'info',
       // Never log bodies, cookies or auth headers (CLAUDE.md rule 9).
       redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
+      // Postgres errors carry row values in detail/where; log the error without them.
+      serializers: { err: (e) => { const x = e as typeof e & { constraint?: string; table?: string };
+        return { type: x.name, message: x.message, code: x.code, constraint: x.constraint, table: x.table, stack: x.stack ?? '' }; } },
     },
-    trustProxy: true,
+    // Only the reverse proxy on the private network may set X-Forwarded-For (rate limits key on the client IP).
+    trustProxy: process.env.TRUST_PROXY || '127.0.0.1/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128',
     bodyLimit: 5 * 1024 * 1024,
     genReqId: () => crypto.randomUUID(),
   });

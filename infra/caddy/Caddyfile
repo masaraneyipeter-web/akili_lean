@@ -1,0 +1,63 @@
+# One host name for everything (ADR-017). Caddy obtains and renews the TLS certificate itself.
+{
+	email {$ACME_EMAIL}
+}
+
+{$AKILI_DOMAIN} {
+	encode zstd gzip
+
+	# Staff apps: never framed, scripts only from this origin.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	# The API and both WebSocket streams.
+	handle /v1/* {
+		reverse_proxy platform:4000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+	handle /healthz {
+		reverse_proxy platform:4000
+	}
+
+	# The chat widget loads on customers' own websites.
+	handle /widget.js {
+		root * /srv/widget
+		header Cache-Control "public, max-age=300"
+		header Access-Control-Allow-Origin *
+		file_server
+	}
+
+	@staff path /agent/* /supervisor/* /admin/*
+	header @staff {
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-BONocywysllpnNyMP3mjNglHmN+YsbnNk2ep2bEeso8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://{$AKILI_DOMAIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		X-Frame-Options DENY
+	}
+	@assets path /agent/assets/* /supervisor/assets/* /admin/assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+
+	handle_path /agent/* {
+		root * /srv/agent
+		try_files {path} /index.html
+		file_server
+	}
+	handle_path /supervisor/* {
+		root * /srv/supervisor
+		try_files {path} /index.html
+		file_server
+	}
+	handle_path /admin/* {
+		root * /srv/admin
+		try_files {path} /index.html
+		file_server
+	}
+	redir /agent /agent/
+	redir /supervisor /supervisor/
+	redir /admin /admin/
+	redir / /agent/
+	respond 404
+}
