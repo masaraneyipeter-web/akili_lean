@@ -315,6 +315,9 @@ importers:
       fastify:
         specifier: ^5.2.0
         version: 5.12.8
+      nodemailer:
+        specifier: ^7.0.13
+        version: 7.0.13
       pg:
         specifier: ^8.13.1
         version: 8.23.1
@@ -328,6 +331,9 @@ importers:
       '@types/node':
         specifier: ^22.10.0
         version: 22.20.7
+      '@types/nodemailer':
+        specifier: ^8.0.2
+        version: 8.0.2
       '@types/pg':
         specifier: ^8.11.10
         version: 8.23.1
@@ -1833,6 +1839,9 @@ packages:
   '@types/node@22.20.7':
     resolution: {integrity: sha512-F/Mcc4pD3YwXQCG50hb8BjB5RmrOere6hge7n2XHf0V8tpkZOVEjwYv9Ql7n0MpMn8Bv7+q12P9w6UHsBm0Sfw==}
 
+  '@types/nodemailer@8.0.2':
+    resolution: {integrity: sha512-c7M5ox8p0nEOfbJ2E9Qcmt8/QCu/VzsiAhzBiZbvky2PhKZDHpKB3sQHBM5MEZNkCfBOaS6S9//AGPRTNB7IaA==}
+
   '@types/pg@8.23.1':
     resolution: {integrity: sha512-fKVHpikPdg4GKks3JuLEhvwSyvwzF23hnabPy6DD8ljVbC7+6J5dQzdv4arV6jqq57djnMgs1HKBxX4P8aBI3A==}
 
@@ -2220,6 +2229,10 @@ packages:
   node-releases@2.0.68:
     resolution: {integrity: sha512-lZJDB8ekFEoJtlzAyNZnUXcMYT+bXeLvC4IwVJf4J1rCUfDlMPphEVPzj9b7ysEJqIglwP5qS92CXFqDCg5VxA==}
     engines: {node: '>=18'}
+
+  nodemailer@7.0.13:
+    resolution: {integrity: sha512-PNDFSJdP+KFgdsG3ZzMXCgquO7I6McjY2vlqILjtJd0hy8wEvtugS9xKRF2NWlPNGxvLCXlTNIae4serI7dinw==}
+    engines: {node: '>=6.0.0'}
 
   on-exit-leak-free@2.1.2:
     resolution: {integrity: sha512-0eJJY6hXLGf1udHwfNftBqH+g73EU4B504nZeKpz1sYRKafAghwxEJunB2O7rDZkL4PGfsMVnTXZ2EjibbqcsA==}
@@ -4031,6 +4044,10 @@ snapshots:
     dependencies:
       undici-types: 6.21.0
 
+  '@types/nodemailer@8.0.2':
+    dependencies:
+      '@types/node': 22.20.7
+
   '@types/pg@8.23.1':
     dependencies:
       '@types/node': 22.20.7
@@ -4445,6 +4462,8 @@ snapshots:
   nanoid@3.3.20: {}
 
   node-releases@2.0.68: {}
+
+  nodemailer@7.0.13: {}
 
   on-exit-leak-free@2.1.2: {}
 

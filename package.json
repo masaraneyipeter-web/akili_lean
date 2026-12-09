@@ -15,6 +15,7 @@
     "dev:widget": "pnpm --filter @akili/widget-web dev",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
+    "test": "turbo run test --concurrency=1",
     "demo": "pnpm build && node tools/assemble-demo.mjs && node tools/serve-demo.mjs",
     "demo:assemble": "node tools/assemble-demo.mjs",
     "demo:serve": "node tools/serve-demo.mjs"

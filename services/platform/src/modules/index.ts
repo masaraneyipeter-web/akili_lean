@@ -1,5 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { registerChannel } from './gw-channel';
+import { registerConnections } from './gw-channel/connections';
+import { registerEmail } from './gw-channel/email';
+import { registerWhatsApp } from './gw-channel/whatsapp';
 import { registerAiOrchestrator } from './svc-ai-orchestrator';
 import { registerAiops } from './svc-aiops';
 import { registerAudit } from './svc-audit';
@@ -25,6 +28,9 @@ export function registerModules(app: FastifyInstance, opts: { workers: boolean }
   registerPresence(app, app.log);
   registerRouting(app);
   registerChannel(app);
+  registerWhatsApp(app);
+  registerEmail(app);
+  registerConnections(app);
   registerKnowledge(app);
   registerAiops(app);
   registerAiOrchestrator(app.log);

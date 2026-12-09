@@ -26,8 +26,9 @@ export async function buildApp(opts: BuildOptions = {}): Promise<{ app: FastifyI
   });
 
   // An empty body with a JSON content type (common from fetch clients on action endpoints) is {}.
-  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) => {
     const text = String(body ?? '');
+    (req as { rawBody?: string }).rawBody = text; // webhook signatures are computed over the exact bytes
     if (!text.trim()) return done(null, {});
     try {
       done(null, JSON.parse(text));

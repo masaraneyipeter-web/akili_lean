@@ -70,7 +70,7 @@ interface State {
   setActive: (id: string | null) => void;
   accept: (id: string) => void;
   reject: (id: string, reason: string) => void;
-  send: (id: string, text: string, opts?: { internal?: boolean; template?: boolean }) => void;
+  send: (id: string, text: string, opts?: { internal?: boolean; template?: boolean | { name: string; language: string; params: string[] } }) => void;
   setDraft: (id: string, text: string) => void;
   park: (id: string, reason: string, untilMs: number) => void;
   unpark: (id: string) => void;

@@ -64,11 +64,22 @@ function upsertCustomer(c: ServerCustomer | null) {
   else customers.push(a);
 }
 
+type ServerMessage = Omit<Message, 'status' | 'attachments'> & { status?: string; attachments?: { filename?: string | null; kind?: string; size?: number | null }[] };
+
+/** Server messages: 'queued' shows as sending; channel attachments as name and size. */
+function adaptMessage(m: ServerMessage): Message {
+  return {
+    ...m,
+    status: m.status === 'queued' ? 'sending' : (m.status as Message['status']),
+    attachments: m.attachments?.map((a) => ({ name: a.filename ?? a.kind ?? 'attachment', size: a.size ? `${Math.max(1, Math.round(a.size / 1024))} KB` : '' })),
+  };
+}
+
 function adaptConversation(s: ServerConversation): Conversation | null {
   upsertCustomer(s.customer);
   if (s.convState === 'closed' || s.state === 'done' || s.state === 'abandoned') return null;
   const { customer: _c, convState: _s, assignedUserId: _a, ...rest } = s;
-  return { ...rest, state: s.state as Conversation['state'], workItemId: s.workItemId ?? '', sentiment: s.sentiment ?? [], compliance: s.compliance ?? [], tags: s.tags ?? [] };
+  return { ...rest, messages: (s.messages as unknown as ServerMessage[]).map(adaptMessage), state: s.state as Conversation['state'], workItemId: s.workItemId ?? '', sentiment: s.sentiment ?? [], compliance: s.compliance ?? [], tags: s.tags ?? [] };
 }
 
 const set = useDesk.setState;
@@ -125,7 +136,8 @@ function installActions() {
         conversations: st.conversations.map((c) => (c.id === id ? { ...c, messages: [...c.messages, msg], aiDraft: undefined } : c)),
         drafts: { ...st.drafts, [id]: '' },
       }));
-      api<Message>('POST', `/v1/conversations/${id}/messages`, { text: msg.text, internal: !!opts.internal, ...(opts.template ? { template: 'agent' } : {}) }, { idempotencyKey: localId })
+      api<Message>('POST', `/v1/conversations/${id}/messages`, { text: msg.text, internal: !!opts.internal, ...(typeof opts.template === 'object' ? { template: opts.template } : {}) }, { idempotencyKey: localId })
+        .then((raw) => adaptMessage(raw as unknown as ServerMessage))
         .then((m) => set((st) => ({
           conversations: st.conversations.map((c) => c.id !== id ? c : {
             ...c,
@@ -207,7 +219,7 @@ function onFrame(f: { type: string; [k: string]: any }) {
     case 'message': {
       const conv = get().conversations.find((c) => c.id === f.conversationId);
       if (!conv) { void loadConversation(f.conversationId); return; }
-      const m = f.message as Message;
+      const m = adaptMessage(f.message as ServerMessage);
       if (conv.messages.some((x) => x.id === m.id)) return;
       set((s) => ({
         conversations: s.conversations.map((c) => {
@@ -219,6 +231,16 @@ function onFrame(f: { type: string; [k: string]: any }) {
           return { ...c, messages, unread: fromCustomer && s.activeId !== c.id ? c.unread + 1 : c.unread, waitingSince: fromCustomer ? (c.waitingSince ?? m.at) : c.waitingSince };
         }),
       }));
+      return;
+    }
+    case 'message.status': {
+      const status = f.status === 'queued' ? 'sending' : (f.status as Message['status']);
+      set((s) => ({
+        conversations: s.conversations.map((c) => c.id !== f.conversationId ? c : {
+          ...c, messages: c.messages.map((x) => (x.id === f.messageId ? { ...x, status, deliveryError: f.error } : x)),
+        }),
+      }));
+      if (f.status === 'failed') toast('A message was not delivered', { tone: 'warn', body: f.error ?? 'The channel rejected it.' });
       return;
     }
     case 'conversation.closed': {

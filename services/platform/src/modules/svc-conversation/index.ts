@@ -49,6 +49,7 @@ export interface NewMessage {
   promptVersion?: string | null;
   externalId?: string | null;
   status?: 'queued' | 'sent' | 'delivered' | 'read' | 'failed';
+  template?: { name: string; language: string; params: string[] } | null;
 }
 
 /**
@@ -60,12 +61,13 @@ export async function addMessage(tx: Tx, ctx: TenantContext, m: NewMessage) {
   if (!conv) throw notFound('Conversation');
   const { rows } = await tx.query(
     `insert into app.message (tenant_id, organization_id, conversation_id, role, kind, body, author_user_id, author_name, confidence,
-       citations, attachments, model, prompt_version, external_id, status)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+       citations, attachments, model, prompt_version, external_id, status, template)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
      on conflict (conversation_id, external_id) where external_id is not null do nothing returning *`,
     [ctx.tenantId, conv.organization_id, m.conversationId, m.role, m.kind ?? 'text', m.body, m.authorUserId ?? null, m.authorName ?? null,
       m.confidence ?? null, m.citations ? JSON.stringify(m.citations) : null, m.attachments ? JSON.stringify(m.attachments) : null,
-      m.model ?? null, m.promptVersion ?? null, m.externalId ?? null, m.status ?? 'sent']);
+      m.model ?? null, m.promptVersion ?? null, m.externalId ?? null,
+      m.status ?? (m.role !== 'customer' && conv.channel !== 'web_chat' && !['note', 'tool', 'handover_marker'].includes(m.kind ?? 'text') ? 'queued' : 'sent'), m.template ? JSON.stringify(m.template) : null]);
   if (!rows[0]) return null;
   const msg = rows[0];
   if (m.role === 'customer') {
@@ -89,6 +91,7 @@ export function messageDto(m: any) {
     kind: m.kind === 'text' ? undefined : m.kind, internal: m.kind === 'note' || undefined,
     confidence: m.confidence == null ? undefined : Number(m.confidence), citations: m.citations ?? undefined,
     attachments: m.attachments ?? undefined, model: m.model ?? undefined, promptVersion: m.prompt_version ?? undefined, status: m.status,
+    deliveryError: m.delivery_error ?? undefined,
   };
 }
 
@@ -125,6 +128,7 @@ export async function conversationDtos(tx: Tx, rows: any[], withMessages = true)
       offerTimeoutMs: w?.offer_expires_at && w?.offered_at ? new Date(w.offer_expires_at).getTime() - new Date(w.offered_at).getTime() : undefined,
       parkedUntil: w?.parked_until ? new Date(w.parked_until).getTime() : undefined,
       whatsappWindowClosesAt: c.whatsapp_window_expires_at ? new Date(c.whatsapp_window_expires_at).getTime() : undefined,
+      channelConnectionId: c.channel_connection_id ?? undefined, subjectLine: c.subject ?? undefined,
       tags: c.tags ?? [], concurrencyCost: Number(w?.concurrency_cost ?? 0.5), aiHandled: c.ai_led, assignedUserId: c.assigned_user_id,
       customer: customers.get(c.customer_id) ?? null,
       createdAt: new Date(c.created_at).getTime(), closedAt: c.closed_at ? new Date(c.closed_at).getTime() : undefined,
@@ -132,7 +136,8 @@ export async function conversationDtos(tx: Tx, rows: any[], withMessages = true)
   });
 }
 
-const Send = z.object({ text: z.string().min(1).max(8000), internal: z.boolean().default(false), template: z.string().max(100).optional() });
+const Send = z.object({ text: z.string().min(1).max(8000), internal: z.boolean().default(false),
+  template: z.object({ name: z.string().min(1).max(512), language: z.string().min(2).max(15), params: z.array(z.string().max(1000)).max(10).default([]) }).optional() });
 const Close = z.object({ dispositionCode: z.string().min(1).max(60), note: z.string().max(4000).default('') });
 const Tags = z.object({ tags: z.array(z.string().min(1).max(40)).max(20) });
 
@@ -185,7 +190,7 @@ export function registerConversation(app: FastifyInstance) {
       if (/\{\{[^}]+\}\}/.test(body.text)) throw badRequest('Fill in every {{placeholder}} before sending');
       const first = p.name.split(' ')[0];
       const msg = await addMessage(tx, ctx, {
-        conversationId: id, role: 'human_agent', kind: body.internal ? 'note' : body.template ? 'template' : 'text', body: body.text,
+        conversationId: id, role: 'human_agent', kind: body.internal ? 'note' : body.template ? 'template' : 'text', body: body.text, template: body.template ?? null,
         authorUserId: p.userId, authorName: `${first} ${p.name.split(' ')[1]?.[0] ?? ''}.`.replace(' .', ''),
         status: body.internal ? 'sent' : conv.channel === 'web_chat' ? 'delivered' : 'queued',
       });
@@ -240,4 +245,40 @@ export async function closeConversation(tx: Tx, ctx: TenantContext, conv: any, o
 export async function startNextResponseClock(tx: Tx, ctx: TenantContext, conv: any, targetMs = 120_000) {
   await startTimer(tx, ctx, { organizationId: conv.organization_id, subjectType: 'conversation', subjectId: conv.id, kind: 'next_response',
     targetMs, policyName: 'Chat next response' });
+}
+
+// ── Delivery state, written by gw-channel connectors through these functions (module boundary) ──────
+
+const STATUS_RANK: Record<string, number> = { queued: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
+
+/** Outbound messages a connector still has to deliver, oldest first. */
+export async function pendingOutbound(tx: Tx, conversationId: string) {
+  return (await tx.query(`select * from app.message where conversation_id = $1 and role <> 'customer' and kind in ('text', 'template', 'disclosure', 'transition')
+                          and external_id is null and status <> 'failed' order by created_at, id`, [conversationId])).rows;
+}
+
+/** Records the provider's id for a message the connector has handed over. */
+export async function markSent(tx: Tx, messageId: string, externalId: string) {
+  await tx.query(`update app.message set external_id = $2, status = case when status in ('delivered', 'read') then status else 'sent' end, delivery_error = null
+                  where id = $1`, [messageId, externalId]);
+}
+
+/** Moves a message's delivery status forward (never backwards; failed is final). Returns the row when it changed. */
+export async function setDeliveryStatus(tx: Tx, where: { messageId?: string; externalId?: string }, status: keyof typeof STATUS_RANK, error?: string | null) {
+  const row = (await tx.query(`select * from app.message where ${where.messageId ? 'id = $1' : 'external_id = $1'} for update`, [where.messageId ?? where.externalId])).rows[0];
+  if (!row || row.status === 'failed' || (STATUS_RANK[status]! <= STATUS_RANK[row.status]! && status !== 'failed')) return null;
+  const r = await tx.query(`update app.message set status = $2, delivery_error = $3 where id = $1 returning *`, [row.id, status, error ?? null]);
+  return r.rows[0];
+}
+
+/** The message ids (external) a conversation has seen, for email threading. */
+export async function conversationByExternalIds(tx: Tx, organizationId: string, externalIds: string[]) {
+  if (!externalIds.length) return null;
+  return (await tx.query(`select c.* from app.message m join app.conversation c on c.id = m.conversation_id
+                          where m.organization_id = $1 and m.external_id = any($2) order by m.created_at desc limit 1`, [organizationId, externalIds])).rows[0] ?? null;
+}
+
+/** The latest inbound message carrying an external id (the one a reply should thread under). */
+export async function lastInbound(tx: Tx, conversationId: string) {
+  return (await tx.query(`select * from app.message where conversation_id = $1 and role = 'customer' and external_id is not null order by created_at desc limit 1`, [conversationId])).rows[0] ?? null;
 }

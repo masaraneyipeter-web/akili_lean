@@ -1,6 +1,8 @@
 import { cannedResponses, customerById, type CannedResponse, type Conversation } from '@akili/testing';
 import { AiBadge, Badge, Button, Kbd, Segmented, Tooltip, cn, formatSpan, toast, useNow } from '@akili/ui';
 import { AlertTriangle, FileText, Lock, Paperclip, Send, Sparkles, Clock, ShieldCheck, X, LayoutTemplate } from 'lucide-react';
+import { api, LIVE } from '@akili/client';
+import { useQuery } from '@tanstack/react-query';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { useDesk } from '../store';
 
@@ -315,7 +317,92 @@ export const Composer = forwardRef<ComposerHandle, { conv: Conversation }>(funct
   );
 });
 
+interface LiveTemplate { name: string; language: string; body: string; category: string }
+
+/** Live mode: the number's approved templates from the platform, with a field per {{n}} parameter. */
+function LiveTemplatePicker({ conv, onInternal }: { conv: Conversation; onInternal: () => void }) {
+  const send = useDesk((s) => s.send);
+  const q = useQuery({
+    queryKey: ['wa-templates', conv.channelConnectionId],
+    enabled: !!conv.channelConnectionId,
+    queryFn: () => api<{ items: LiveTemplate[] }>('GET', `/v1/channels/${conv.channelConnectionId}/templates`).then((r) => r.items),
+  });
+  const items = q.data ?? [];
+  const [sel, setSel] = useState(0);
+  const [params, setParams] = useState<Record<string, string>>({});
+  const t = items[sel];
+  const slots = t ? [...new Set([...t.body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => m[1]!))].sort((a, b) => Number(a) - Number(b)) : [];
+  const preview = t ? t.body.replace(/\{\{(\d+)\}\}/g, (_, n: string) => params[`${sel}:${n}`] || `{{${n}}}`) : '';
+  const ready = !!t && slots.every((n) => (params[`${sel}:${n}`] ?? '').trim());
+  return (
+    <div className="border-t border-border bg-surface px-4 pb-3 pt-2.5">
+      <div className="mb-2 flex items-start gap-2 rounded-lg border border-warn/30 bg-warn-soft px-3 py-2 text-xs text-warn">
+        <Clock className="mt-px size-3.5 shrink-0" />
+        <span>
+          <b>The WhatsApp 24-hour window has closed.</b> Only templates approved by Meta can be sent until the customer replies.
+        </span>
+      </div>
+      {q.isLoading ? (
+        <p className="text-xs text-muted">Loading approved templates…</p>
+      ) : !items.length ? (
+        <p className="text-xs text-muted">This number has no approved templates. Ask an admin to add them, or leave an internal note.</p>
+      ) : (
+        <div className="flex items-start gap-3">
+          <div className="w-56 space-y-1" role="radiogroup" aria-label="Approved templates">
+            {items.map((x, i) => (
+              <button
+                key={`${x.name}:${x.language}`}
+                role="radio"
+                aria-checked={sel === i}
+                onClick={() => setSel(i)}
+                className={cn('flex w-full cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-left font-mono text-xs', sel === i ? 'border-primary bg-primary-soft text-primary-soft-fg' : 'border-border hover:bg-surface-2')}
+              >
+                {x.name} <span className="ml-auto text-faint">{x.language}</span>
+              </button>
+            ))}
+          </div>
+          <div className="min-w-0 flex-1 space-y-2">
+            {slots.map((n) => (
+              <label key={n} className="flex items-center gap-2 text-xs text-muted">
+                <span className="w-10 font-mono">{`{{${n}}}`}</span>
+                <input
+                  className="h-7 flex-1 rounded-md border border-border bg-surface px-2 text-[13px] text-fg"
+                  value={params[`${sel}:${n}`] ?? ''}
+                  onChange={(e) => setParams((p) => ({ ...p, [`${sel}:${n}`]: e.target.value }))}
+                  aria-label={`Template parameter ${n}`}
+                />
+              </label>
+            ))}
+            <div className="rounded-lg border border-border bg-surface-2 p-3 text-[13px] text-fg">
+              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-faint">Preview</div>
+              {preview}
+            </div>
+          </div>
+        </div>
+      )}
+      <div className="mt-2 flex justify-end gap-2">
+        <Button size="sm" variant="ghost" onClick={onInternal}>
+          <Lock /> Internal note instead
+        </Button>
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={!ready}
+          onClick={() => t && send(conv.id, preview, { template: { name: t.name, language: t.language, params: slots.map((n) => params[`${sel}:${n}`]!.trim()) } })}
+        >
+          <Send /> Send template
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function TemplatePicker({ conv, onInternal }: { conv: Conversation; onInternal: () => void }) {
+  if (LIVE) return <LiveTemplatePicker conv={conv} onInternal={onInternal} />;
+  return <DemoTemplatePicker conv={conv} onInternal={onInternal} />;
+}
+
+function DemoTemplatePicker({ conv, onInternal }: { conv: Conversation; onInternal: () => void }) {
   const send = useDesk((s) => s.send);
   const cust = customerById(conv.customerId);
   const [sel, setSel] = useState(WA_TEMPLATES[1].id);

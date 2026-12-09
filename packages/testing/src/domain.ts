@@ -112,6 +112,8 @@ export interface Message {
   internal?: boolean;
   quickReplies?: string[];
   status?: 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
+  /** Why the channel did not deliver it (live mode). */
+  deliveryError?: string;
 }
 
 export interface ToolCall {
@@ -174,6 +176,8 @@ export interface Conversation {
   id: string;
   workItemId: string;
   channel: Channel;
+  /** The channel connection (live mode: WhatsApp templates are per number). */
+  channelConnectionId?: string;
   customerId: string;
   organizationId: string;
   queue: string;

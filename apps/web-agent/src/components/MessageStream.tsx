@@ -136,7 +136,11 @@ function MessageRow({ m, prev, email }: { m: Message; prev?: Message; email: boo
       </div>
       {m.role === 'human_agent' && m.status && (
         <span className="mt-0.5 inline-flex items-center gap-1 px-1 text-[10px] text-faint">
-          {m.status === 'sending' ? (
+          {m.status === 'failed' ? (
+            <span className="text-critical" title={m.deliveryError}>
+              Not delivered{m.deliveryError ? ` — ${m.deliveryError}` : ''}
+            </span>
+          ) : m.status === 'sending' ? (
             <>
               <Clock3 className="size-3" /> queued
             </>
