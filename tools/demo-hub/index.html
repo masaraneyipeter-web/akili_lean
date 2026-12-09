@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AKILI · Front-end demo</title>
+    <meta name="claude:search" content="Demo hub for AKILI, a hybrid AI and human contact-centre platform: links to a customer chat, an agent desktop, a supervisor dashboard and an admin console, plus a five-minute demo script. A side-by-side view shows a live AI-to-human handover. Front end only, fictional data." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b6e64'/%3E%3Cpath d='M9 23 16 8l7 15' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='19' r='2.2' fill='white'/%3E%3C/svg%3E" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f7f8; --surface: #fff; --surface-2: #f1f3f5; --border: #dfe3e8;
+        --text: #15191e; --muted: #5b6672; --faint: #7d8793;
+        --primary: #0b6e64; --on-primary: #fff; --primary-soft: #e3f3f0; --ai: #5b45c9; --ai-soft: #f1eefe;
+        --shadow: 0 1px 2px rgb(16 24 40 / .06), 0 1px 3px rgb(16 24 40 / .08);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme=light]) { --bg: #0e1114; --surface: #161a1f; --surface-2: #1c2127; --border: #2a3139; --text: #eef1f4; --muted: #a3adb8; --faint: #87919c; --primary: #2fb3a3; --on-primary: #04211e; --primary-soft: #11302c; --ai: #b3a5ff; --ai-soft: #221d3d; --shadow: 0 1px 2px rgb(0 0 0 / .4); }
+      }
+      :root[data-theme=dark] { --bg: #0e1114; --surface: #161a1f; --surface-2: #1c2127; --border: #2a3139; --text: #eef1f4; --muted: #a3adb8; --faint: #87919c; --primary: #2fb3a3; --on-primary: #04211e; --primary-soft: #11302c; --ai: #b3a5ff; --ai-soft: #221d3d; --shadow: 0 1px 2px rgb(0 0 0 / .4); }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 Inter, "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+      .wrap { max-width: 1080px; margin: 0 auto; padding: 40px 24px 64px; }
+      .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 18px; }
+      .tag { display: inline-flex; gap: 6px; align-items: center; border: 1px dashed var(--faint); color: var(--faint); border-radius: 4px; padding: 1px 6px; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; margin-left: 6px; }
+      h1 { font-size: 30px; letter-spacing: -.02em; margin: 28px 0 6px; }
+      .lede { color: var(--muted); max-width: 720px; margin: 0; font-size: 15px; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin-top: 28px; }
+      a.card { display: flex; flex-direction: column; gap: 6px; text-decoration: none; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; box-shadow: var(--shadow); transition: transform .12s, border-color .12s; }
+      a.card:hover { transform: translateY(-2px); border-color: var(--primary); }
+      a.card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+      .ico { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--primary-soft); color: var(--primary); }
+      .ico.ai { background: var(--ai-soft); color: var(--ai); }
+      .card b { font-size: 15px; }
+      .card small { color: var(--muted); font-size: 13px; }
+      .pkg { font: 11px ui-monospace, Menlo, Consolas, monospace; color: var(--faint); }
+      .open { margin-top: auto; padding-top: 8px; color: var(--primary); font-weight: 600; font-size: 13px; }
+      a.cta { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 28px; padding: 18px 22px; border-radius: 12px; background: var(--primary); color: var(--on-primary); text-decoration: none; box-shadow: var(--shadow); }
+      a.cta b { display: block; font-size: 16px; }
+      a.cta small { display: block; opacity: .85; font-size: 13px; }
+      a.cta .open { color: var(--on-primary); margin: 0; padding: 0; white-space: nowrap; }
+      a.cta:hover { filter: brightness(1.08); }
+      a.cta:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+      section.panel { margin-top: 32px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 22px 24px; box-shadow: var(--shadow); }
+      h2 { font-size: 16px; margin: 0 0 4px; }
+      .sub { color: var(--muted); margin: 0 0 14px; font-size: 13px; }
+      ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: s; display: grid; gap: 10px; }
+      ol.steps li { counter-increment: s; display: grid; grid-template-columns: 28px 1fr auto; gap: 12px; align-items: start; }
+      ol.steps li::before { content: counter(s); width: 24px; height: 24px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--border); display: grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--muted); }
+      .where { font-size: 12px; color: var(--muted); white-space: nowrap; }
+      .where a { color: var(--primary); text-decoration: none; font-weight: 600; }
+      .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 18px; }
+      button { font: inherit; cursor: pointer; border-radius: 8px; padding: 7px 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+      button:hover { background: var(--surface-2); }
+      .note { font-size: 12px; color: var(--faint); }
+      .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+      @media (max-width: 760px) { .two { grid-template-columns: 1fr; } ol.steps li { grid-template-columns: 28px 1fr; } .where { grid-column: 2; } }
+      kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--border); background: var(--surface-2); border-radius: 4px; padding: 0 4px; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--primary)" /><path d="M9 23 16 8l7 15" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" /><circle cx="16" cy="19" r="2.2" fill="#fff" /></svg>
+        akili <span class="tag">Front-end demo · fictional data</span>
+      </div>
+      <h1>The hybrid contact centre, end to end.</h1>
+      <p class="lede">
+        Four applications from the MVP: a customer chats with an AI agent, the AI hands over to a person with the full context, the agent resolves it in one workspace,
+        a supervisor watches it happen, and an administrator configured all of it without a deployment. Everything runs in your browser — no backend is connected yet.
+      </p>
+
+      <a class="cta" href="./side-by-side.html">
+        <span><b>Watch a live handover</b><small>The customer chat and the Agent Desktop side by side. Chat as the customer, then take over as the agent.</small></span>
+        <span class="open">Start →</span>
+      </a>
+
+      <div class="grid">
+        <a class="card" href="./widget/index.html">
+          <span class="ico ai"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" /></svg></span>
+          <b>Customer chat</b><small>A fictional fintech help site with the demo chat surface.</small><span class="pkg">apps/widget-web/demo · not shippable</span><span class="open">Open →</span>
+        </a>
+        <a class="card" href="./agent/index.html">
+          <span class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5Zm0 0a9 9 0 1 1 18 0m0 0v5a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3Z" /></svg></span>
+          <b>Agent Desktop</b><small>One workspace: inbox, handover context, Customer 360, knowledge, tickets.</small><span class="pkg">apps/web-agent</span><span class="open">Open →</span>
+        </a>
+        <a class="card" href="./supervisor/index.html">
+          <span class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" /><path d="M8 21h8M12 17v4" /></svg></span>
+          <b>Supervisor</b><small>Live wallboard, agents, queues, approvals and yesterday’s reconciled numbers.</small><span class="pkg">apps/web-supervisor</span><span class="open">Open →</span>
+        </a>
+        <a class="card" href="./admin/index.html">
+          <span class="ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 7h-9M14 17H5" /><circle cx="17" cy="17" r="3" /><circle cx="7" cy="7" r="3" /></svg></span>
+          <b>Admin Console</b><small>Queues, SLAs, AI agents, tools, languages, workflows — versioned, no deployment.</small><span class="pkg">apps/web-admin</span><span class="open">Open →</span>
+        </a>
+      </div>
+
+      <section class="panel">
+        <h2>Demo script — the MVP loop in about five minutes</h2>
+        <p class="sub">Use <a href="./side-by-side.html" style="color:var(--primary)">the side-by-side view</a> for steps 1–7, or open the apps in two tabs of the same browser. Steps follow the blueprint’s ten-step loop (Part XV §15.2).</p>
+        <ol class="steps">
+          <li><span><b>A customer starts a chat.</b> The AI discloses that it is an AI before anything else.</span><span class="where"><a href="./widget/index.html">Customer chat</a></span></li>
+          <li><span><b>Verification and a read-only lookup.</b> Tap “A payment I don’t recognise”, enter any 6-digit code. The AI checks the transaction without changing anything.</span><span class="where">Customer chat</span></li>
+          <li><span><b>A reversible action.</b> Agree to freeze the card. It is shown as done — and later flagged to the agent as a side effect.</span><span class="where">Customer chat</span></li>
+          <li><span><b>Handover.</b> Ask for your money back. Refunds are Tier 3, so the AI brings in a person, with a complete context package.</span><span class="where">Customer chat</span></li>
+          <li><span><b>The agent never asks the customer to repeat anything.</b> Accept the offer (<kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd>). Read the summary in ten seconds, then “Draft a reply from this”, and send.</span><span class="where"><a href="./agent/index.html">Agent Desktop</a></span></li>
+          <li><span><b>Follow-up with an SLA.</b> Create a ticket from the conversation; pending statuses pause the clock with a reason.</span><span class="where">Agent Desktop → Tickets</span></li>
+          <li><span><b>Resolve and wrap up.</b> The AI proposes the disposition; one keystroke accepts it. The customer is asked for feedback.</span><span class="where">Agent Desktop</span></li>
+          <li><span><b>The supervisor sees it in near real time</b> — queues, occupancy (alarm at 85%), live AI conversations, approvals.</span><span class="where"><a href="./supervisor/index.html">Supervisor</a></span></li>
+          <li><span><b>An administrator configured all of it</b> — queues, SLA policies, AI agent and its tools, language tiers — without a deployment.</span><span class="where"><a href="./admin/index.html">Admin Console</a></span></li>
+          <li><span><b>Yesterday’s numbers reconcile</b> with the source of truth, and the Resolution Ledger explains every billable line.</span><span class="where">Supervisor → Reports · Admin → Ledger</span></li>
+        </ol>
+        <div class="row">
+          <button id="reset" type="button">Reset the demo</button>
+          <span class="note" id="reset-note">Clears the live demo conversation in every open tab.</span>
+        </div>
+      </section>
+
+      <section class="panel two">
+        <div>
+          <h2>Worth showing in the Agent Desktop</h2>
+          <p class="sub" style="margin:0">
+            Press <kbd>?</kbd> for the keyboard scheme · <kbd>Ctrl</kbd><kbd>K</kbd> command palette · type <kbd>/</kbd> in the composer for canned responses ·
+            “Internal note” turns the composer amber · João’s WhatsApp is outside the 24-hour window (templates only) · Fatima writes in Arabic (right-to-left) ·
+            reveal a masked phone number (reason, PIN, 60 s, audited) · Demo controls in the status bar drop the connection to show the degradation ladder.
+          </p>
+        </div>
+        <div>
+          <h2>What this is — and is not</h2>
+          <p class="sub" style="margin:0">
+            A front-end build on the binding stack (React 19, TypeScript, Vite, TanStack Router + Query, Tailwind 4, Zustand). Data is fictional and simulated in the browser;
+            the cross-tab journey uses a local stand-in for <code>svc-realtime</code>. No services, tenancy, persistence or real AI are connected yet — that is the backend build.
+          </p>
+        </div>
+      </section>
+    </div>
+    <script>
+      document.getElementById('reset').addEventListener('click', function () {
+        try { localStorage.removeItem('akili-demo-log'); } catch (e) {}
+        try { var c = new BroadcastChannel('akili-demo-bus'); c.postMessage({ type: 'demo.reset', at: Date.now() }); c.close(); } catch (e) {}
+        document.getElementById('reset-note').textContent = 'Done. Reload any app you have open to start fresh.';
+      });
+    </script>
+  </body>
+</html>

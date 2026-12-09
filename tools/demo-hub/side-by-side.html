@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AKILI · Live handover</title>
+    <meta name="claude:search" content="Side-by-side view of the AKILI contact-centre demo: a customer chat on the left and the agent desktop on the right. The customer talks to an AI assistant, which hands over to a human agent who replies in real time. Fictional data, front end only." />
+    <style>
+      :root { color-scheme: light dark; --bg: light-dark(#f6f7f8, #0e1114); --surface: light-dark(#fff, #161a1f); --border: light-dark(#dfe3e8, #2a3139); --ink: light-dark(#15191e, #eef1f4); --muted: light-dark(#5b6672, #a3adb8); --primary: light-dark(#0b6e64, #2fb3a3); }
+      :root[data-theme=light] { color-scheme: light; } :root[data-theme=dark] { color-scheme: dark; }
+      * { box-sizing: border-box; min-width: 0; }
+      html, body { height: 100%; margin: 0; }
+      body { display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 13px/1.4 Inter, "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+      header { display: flex; gap: 12px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface); flex-wrap: wrap; }
+      header a { color: var(--primary); font-weight: 600; text-decoration: none; }
+      header .hint { color: var(--muted); flex: 1; }
+      button { font: inherit; cursor: pointer; border-radius: 6px; padding: 5px 10px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); min-height: 32px; }
+      button:focus-visible, a:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+      main { flex: 1; display: grid; grid-template-columns: minmax(360px, 30%) minmax(0, 1fr); min-height: 0; }
+      .pane { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
+      .pane:last-child { border-right: 0; }
+      .label { padding: 4px 10px; font-size: 11px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); background: var(--surface); }
+      iframe { flex: 1; width: 100%; border: 0; background: var(--bg); }
+      @media (max-width: 900px) { main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } .pane { border-right: 0; border-bottom: 1px solid var(--border); } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a href="./index.html">← Demo hub</a>
+      <span class="hint">Chat as the customer on the left: tap “A payment I don’t recognise”, enter any 6 digits, freeze the card, then ask for your money back. Accept the offer on the right (Ctrl+Shift+A) and reply.</span>
+      <button id="reset" type="button">Reset both</button>
+    </header>
+    <main>
+      <section class="pane"><div class="label">Customer · Nyota Pay help site (demo chat surface)</div><iframe id="w" src="./widget/index.html" title="Customer chat"></iframe></section>
+      <section class="pane"><div class="label">Agent · AKILI Agent Desktop</div><iframe id="a" src="./agent/index.html" title="Agent Desktop"></iframe></section>
+    </main>
+    <script>
+      {
+        document.getElementById('reset').addEventListener('click', () => {
+          try { localStorage.removeItem('akili-demo-log'); } catch (e) {}
+          try { const c = new BroadcastChannel('akili-demo-bus'); c.postMessage({ type: 'demo.reset', at: Date.now() }); c.close(); } catch (e) {}
+          for (const id of ['w', 'a']) { const f = document.getElementById(id); f.src = f.getAttribute('src'); }
+        });
+      }
+    </script>
+  </body>
+</html>
