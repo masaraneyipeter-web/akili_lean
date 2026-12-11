@@ -185,6 +185,44 @@ describe('AI agent and handover', () => {
     expect((await visible(s.token)).items.some((m: any) => m.kind === 'transition')).toBe(false);
   });
 
+  it('stops at the operator’s monthly cap for the whole tenant, whatever the organisation budget', async () => {
+    const tenantId = (await c.query(`select tenant_id from app.ai_agent where id = $1`, [org.rows.ai_agent])).rows[0].tenant_id;
+    await c.query(`update platform.tenant set ai_monthly_cap_usd = 0 where id = $1`, [tenantId]);
+    try {
+      scripted.push(() => [toolUse('send_reply', { text: 'x', kind: 'acknowledgement', cited_article_ids: [], confidence: 1 })]);
+      const s = await session();
+      await say(s.token, 'Hello');
+      await turn();
+      expect(scripted.pending()).toBe(1); // the model was never called
+      expect((await conv(s.conversationId)).handover.reasonCode).toBe('ai_budget_exhausted');
+    } finally {
+      await c.query(`update platform.tenant set ai_monthly_cap_usd = 50 where id = $1`, [tenantId]);
+      scripted.clear();
+    }
+  });
+
+  it('runs the balanced model by default and the premium model only when an admin chooses it', async () => {
+    expect((await c.query(`select model_route from app.ai_agent where id = $1`, [org.rows.ai_agent])).rows[0].model_route).toBe('balanced');
+    const reply = () => [toolUse('send_reply', { text: 'Card refunds take 5 working days.', kind: 'answer', cited_article_ids: [articleId], confidence: 0.95 })];
+    scripted.push(reply);
+    const a = await session();
+    await say(a.token, 'refund?');
+    await turn();
+    expect((await c.query(`select model from app.llm_call where conversation_id = $1`, [a.conversationId])).rows.map((r) => r.model)).toEqual(['claude-sonnet-5-5']);
+
+    await c.query(`update app.ai_agent set model_route = 'premium' where id = $1`, [org.rows.ai_agent]);
+    try {
+      scripted.push(reply);
+      const b = await session();
+      await say(b.token, 'refund?');
+      await turn();
+      expect((await c.query(`select model from app.llm_call where conversation_id = $1`, [b.conversationId])).rows.map((r) => r.model)).toEqual(['claude-opus-5-5']);
+      await expect(c.query(`update app.ai_agent set model_route = 'standard' where id = $1`, [org.rows.ai_agent])).rejects.toThrow(/ai_agent_model_route/);
+    } finally {
+      await c.query(`update app.ai_agent set model_route = 'balanced' where id = $1`, [org.rows.ai_agent]);
+    }
+  });
+
   it('hands over when the model ends without a tool call or the provider fails', async () => {
     scripted.push(() => [{ type: 'text', text: 'Sure, refunds are instant!' } as never]);
     const a = await session();

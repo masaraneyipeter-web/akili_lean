@@ -21,4 +21,7 @@ export const config = {
   sessionDays: Number(process.env.SESSION_DAYS || 14),
   corsOrigins: (process.env.CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean),
   workers: process.env.AKILI_WORKERS !== 'false',
+  /** Cloudflare Turnstile for the chat widget: on when both keys are set (the secret is read here only). */
+  turnstileSiteKey: () => (process.env.TURNSTILE_SITE_KEY || '').trim(),
+  turnstileSecret: () => (process.env.TURNSTILE_SECRET_KEY || '').trim(),
 };

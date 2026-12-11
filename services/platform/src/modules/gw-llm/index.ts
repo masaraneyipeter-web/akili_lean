@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { FastifyBaseLogger } from 'fastify';
-import { withTenant, type TenantContext } from '../../lib/db';
+import { tenantContext, withTenant, type TenantContext } from '../../lib/db';
 
 /**
  * gw-llm: the only module that calls a model provider (CLAUDE.md rule 7). Every call is attributed to a
@@ -17,7 +17,7 @@ export interface LlmRequest {
   organizationId: string;
   conversationId?: string | null;
   purpose: 'turn' | 'summary' | 'classify';
-  route: string; // ai_agent.model_route: 'standard' | 'economy' | an explicit model id
+  route: string; // ai_agent.model_route: 'economy' | 'balanced' | 'premium'
   system: string;
   tools: ToolSpec[];
   messages: MessageParam[];
@@ -41,7 +41,7 @@ export interface Provider {
 }
 
 export class BudgetExhausted extends Error {
-  constructor() { super('AI budget for this month is used up'); }
+  constructor(public scope: 'organization' | 'tenant' = 'organization') { super('AI budget for this month is used up'); }
 }
 
 /** USD per million tokens: input, output, cache read, cache write (5-minute TTL). */
@@ -55,10 +55,11 @@ export function costUsd(model: string, u: LlmResponse['usage']) {
   return (u.input * p[0] + u.output * p[1] + u.cacheRead * p[2] + u.cacheWrite * p[3]) / 1_000_000;
 }
 
+/** Maps a model route (MODEL_ROUTES in @akili/contracts) to a model. */
 export function modelFor(route: string) {
-  if (route === 'standard') return process.env.AKILI_LLM_MODEL_STANDARD || 'claude-opus-5-5';
   if (route === 'economy') return process.env.AKILI_LLM_MODEL_ECONOMY || 'claude-haiku-5-5';
-  return route; // an explicit model id chosen by an admin
+  if (route === 'premium') return process.env.AKILI_LLM_MODEL_PREMIUM || 'claude-opus-5-5';
+  return process.env.AKILI_LLM_MODEL_BALANCED || 'claude-sonnet-5-5'; // balanced, and anything unrecognised
 }
 
 // ── Providers ──────────────────────────────────────────────────────────────────────────────────────
@@ -127,11 +128,28 @@ async function monthSpend(ctx: TenantContext, organizationId: string): Promise<n
     `select coalesce(sum(cost_usd), 0) as s from app.llm_call where organization_id = $1 and created_at >= date_trunc('month', now())`, [organizationId])).rows[0].s));
 }
 
+/** This month's AI spend across every organisation of the tenant, and the operator's cap for it. */
+export async function tenantAiUsage(tenantId: string): Promise<{ spentUsd: number; capUsd: number }> {
+  const all = await tenantContext(tenantId);
+  return withTenant(all, async (tx) => {
+    const r = (await tx.query(
+      `select coalesce(sum(cost_usd), 0)::float as spent, platform.tenant_ai_cap($1)::float as cap
+         from app.llm_call where created_at >= date_trunc('month', now())`, [tenantId])).rows[0];
+    return { spentUsd: Number(r.spent), capUsd: Number(r.cap ?? 0) };
+  });
+}
+
 /** One model call: budget check, provider call, attribution row (success or failure). */
 export async function complete(req: LlmRequest, budgetUsd: number, log?: FastifyBaseLogger): Promise<LlmResponse> {
   const p = llmProvider();
   if (!p) throw new Error('No language model provider is configured');
-  if ((await monthSpend(req.ctx, req.organizationId)) >= budgetUsd) throw new BudgetExhausted();
+  // Checked before the call, so concurrent conversations can overshoot by at most one call each.
+  const usage = await tenantAiUsage(req.ctx.tenantId);
+  if (usage.spentUsd >= usage.capUsd) {
+    log?.warn({ tenant_id: req.ctx.tenantId, organization_id: req.organizationId, trace_id: req.ctx.traceId, cap_usd: usage.capUsd }, 'tenant ai cap reached');
+    throw new BudgetExhausted('tenant');
+  }
+  if ((await monthSpend(req.ctx, req.organizationId)) >= budgetUsd) throw new BudgetExhausted('organization');
   const model = modelFor(req.route);
   const started = Date.now();
   const record = (r: { model: string; usage?: LlmResponse['usage']; ok: boolean; error?: string }) => withTenant(req.ctx, (tx) => tx.query(

@@ -485,7 +485,7 @@ export interface LiveConversation extends Conversation {
 
 const m = (id: string, role: Message['role'], text: string, at: number, extra: Partial<Message> = {}): Message => ({ id, role, text, at, ...extra });
 const ai = (id: string, author: string, text: string, at: number, confidence: number, extra: Partial<Message> = {}): Message =>
-  m(id, 'ai_agent', text, at, { author, confidence, model: 'gw-llm/standard', ...extra });
+  m(id, 'ai_agent', text, at, { author, confidence, model: 'gw-llm/balanced', ...extra });
 
 const fromFixture = (id: string, mode: LiveMode, agentName?: string, agentId?: string): LiveConversation => {
   const c = conversations.find((x) => x.id === id)!;
@@ -552,7 +552,7 @@ export const liveConversations: LiveConversation[] = [
   ], {
     upcoming: [
       { id: 'c6', role: 'customer', text: 'Yes please send it' },
-      { id: 'c7', role: 'ai_agent', author: 'Nyota AI', text: 'Here’s your secure upload link (valid for 30 minutes). Reviews usually complete within 2 hours, and I’ll message you here when your limit is raised.', confidence: 0.95, model: 'gw-llm/standard', promptVersion: 'nyota-support@22' },
+      { id: 'c7', role: 'ai_agent', author: 'Nyota AI', text: 'Here’s your secure upload link (valid for 30 minutes). Reviews usually complete within 2 hours, and I’ll message you here when your limit is raised.', confidence: 0.95, model: 'gw-llm/balanced', promptVersion: 'nyota-support@22' },
       { id: 'c8', role: 'customer', text: 'Great thanks' },
     ],
   }),
@@ -565,9 +565,9 @@ export const liveConversations: LiveConversation[] = [
     m('h6', 'customer', '24 hours?? this is not acceptable', ago(min(1) + sec(10))),
   ], {
     upcoming: [
-      { id: 'h7', role: 'ai_agent', author: 'Nyota AI', text: 'I understand this is frustrating. I’ve raised reversal REV-20488. Would you like me to bring in a colleague to look at faster options?', confidence: 0.63, model: 'gw-llm/standard', promptVersion: 'nyota-support@22' },
+      { id: 'h7', role: 'ai_agent', author: 'Nyota AI', text: 'I understand this is frustrating. I’ve raised reversal REV-20488. Would you like me to bring in a colleague to look at faster options?', confidence: 0.63, model: 'gw-llm/balanced', promptVersion: 'nyota-support@22' },
       { id: 'h8', role: 'customer', text: 'yes a person please' },
-      { id: 'h9', role: 'ai_agent', author: 'Nyota AI', kind: 'transition', text: 'Of course — I’m connecting you to a colleague now. They can see everything we’ve discussed, so you won’t need to repeat anything.', confidence: 0.9, model: 'gw-llm/standard', promptVersion: 'nyota-support@22' },
+      { id: 'h9', role: 'ai_agent', author: 'Nyota AI', kind: 'transition', text: 'Of course — I’m connecting you to a colleague now. They can see everything we’ve discussed, so you won’t need to repeat anything.', confidence: 0.9, model: 'gw-llm/balanced', promptVersion: 'nyota-support@22' },
     ],
   }),
   base('cnv_otieno', 'Kevin Otieno', 'org_baobab', 'whatsapp', 'Baobab · Orders', 'sw', 'ai', [0.2, 0.25, 0.35], [
@@ -577,7 +577,7 @@ export const liveConversations: LiveConversation[] = [
   ], {
     upcoming: [
       { id: 'o4', role: 'customer', text: 'Asante sana!' },
-      { id: 'o5', role: 'ai_agent', author: 'Baobab AI', text: 'Karibu! Nitakutumia ujumbe dereva akiwa njiani.', confidence: 0.97, model: 'gw-llm/standard', promptVersion: 'baobab-orders@9' },
+      { id: 'o5', role: 'ai_agent', author: 'Baobab AI', text: 'Karibu! Nitakutumia ujumbe dereva akiwa njiani.', confidence: 0.97, model: 'gw-llm/balanced', promptVersion: 'baobab-orders@9' },
     ],
   }),
   base('cnv_esther', 'Esther Njeri', 'org_baobab', 'web_chat', 'Baobab · Returns', 'en-KE', 'ai', [0.0, 0.05, 0.1], [
@@ -594,7 +594,7 @@ export const liveConversations: LiveConversation[] = [
   ], {
     upcoming: [
       { id: 'p4', role: 'customer', text: '14 Maart 1979' },
-      { id: 'p5', role: 'ai_agent', author: 'Mlima AI', text: 'Dankie, jy is geverifieer. Ek het die skedule vir polis •••• 7712 na p.v••••@w••b.co.za gestuur.', confidence: 0.94, model: 'gw-llm/standard', promptVersion: 'mlima-service@11' },
+      { id: 'p5', role: 'ai_agent', author: 'Mlima AI', text: 'Dankie, jy is geverifieer. Ek het die skedule vir polis •••• 7712 na p.v••••@w••b.co.za gestuur.', confidence: 0.94, model: 'gw-llm/balanced', promptVersion: 'mlima-service@11' },
     ],
   }),
   base('cnv_zanele', 'Zanele Mokoena', 'org_mlima', 'whatsapp', 'Mlima · Claims', 'en-ZA', 'ai', [0.0, -0.2, -0.35, -0.48], [
@@ -606,7 +606,7 @@ export const liveConversations: LiveConversation[] = [
     m('z6', 'customer', 'That is not good enough. Do I get a hired car?', ago(min(2))),
   ], {
     upcoming: [
-      { id: 'z7', role: 'ai_agent', author: 'Mlima AI', text: 'Your policy includes car hire for up to 14 days once the claim is approved. I want to make sure you get a firm answer, so I’m bringing in a colleague who can confirm the assessor date.', confidence: 0.66, kind: 'transition', model: 'gw-llm/standard', promptVersion: 'mlima-claims@7' },
+      { id: 'z7', role: 'ai_agent', author: 'Mlima AI', text: 'Your policy includes car hire for up to 14 days once the claim is approved. I want to make sure you get a firm answer, so I’m bringing in a colleague who can confirm the assessor date.', confidence: 0.66, kind: 'transition', model: 'gw-llm/balanced', promptVersion: 'mlima-claims@7' },
     ],
   }),
   base('cnv_akosua', 'Akosua Boateng', 'org_baobab', 'email', 'Baobab · Returns', 'en-KE', 'ai', [0.0], [
@@ -617,7 +617,7 @@ export const liveConversations: LiveConversation[] = [
     m('i1', 'system', nyotaDisclosure, ago(sec(55)), { kind: 'disclosure' }),
     m('i2', 'customer', 'what is the fee to send money to Ghana', ago(sec(45))),
     ai('i3', 'Nyota AI', 'Sending from Nigeria to Ghana costs 1.2% of the amount (minimum ₦250). Rates are fixed for 30 minutes when you start the transfer.', ago(sec(38)), 0.89, { promptVersion: 'nyota-support@22', citations: [{ articleId: 'kb_fx', title: 'International transfer fees', anchor: '§3', version: 12 }] }),
-  ], { upcoming: [{ id: 'i4', role: 'customer', text: 'ok and how long does it take?' }, { id: 'i5', role: 'ai_agent', author: 'Nyota AI', text: 'Most transfers to Ghana arrive within 10 minutes. Mobile-money wallets are usually instant.', confidence: 0.9, model: 'gw-llm/standard', promptVersion: 'nyota-support@22' }] }),
+  ], { upcoming: [{ id: 'i4', role: 'customer', text: 'ok and how long does it take?' }, { id: 'i5', role: 'ai_agent', author: 'Nyota AI', text: 'Most transfers to Ghana arrive within 10 minutes. Mobile-money wallets are usually instant.', confidence: 0.9, model: 'gw-llm/balanced', promptVersion: 'nyota-support@22' }] }),
 
   /* ---- human-led ---- */
   fromFixture('cnv_wanjiru', 'human', 'Thandi Dlamini', 'agt_thandi'),

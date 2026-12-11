@@ -80,7 +80,7 @@ The fixed cost is about **€8–12 a month** before AI and messaging usage.
 Each customer is a tenant. One command creates a working tenant: a brand organisation, 24/7 hours, a default SLA policy, a "General" queue, a web chat widget, an AI agent in draft, dispositions, and an invitation for their first admin.
 
 ```bash
-docker compose --env-file .env run --rm migrate node dist/provision.js --slug acme --name "Acme Ltd" --admin-email ops@acme.example --admin-name "Jane Doe" --brand "Acme" --timezone Africa/Nairobi --email-domain acme.example
+docker compose --env-file .env run --rm migrate node dist/provision.js --slug acme --name "Acme Ltd" --admin-email ops@acme.example --admin-name "Jane Doe" --brand "Acme" --timezone Africa/Nairobi --email-domain acme.example --ai-cap 50
 ```
 
 It prints JSON with:
@@ -89,6 +89,12 @@ It prints JSON with:
 - `embed`: the `<script>` tag for the customer's website.
 
 It runs in the one-off `migrate` container because only that container holds the database owner's password; the running platform never does.
+
+`--ai-cap` is the customer's monthly AI spending cap in USD, across all its organisations (default 50). It sits above the per-organisation budgets their admin sets in the console, and their admin cannot raise it. When it is reached, new conversations go straight to people until the month turns (the platform logs `tenant ai cap reached`). Price it into the customer's plan. To change it:
+
+```bash
+docker compose --env-file .env run --rm migrate node dist/set-ai-cap.js --slug acme --usd 120
+```
 
 `--email-domain` (repeatable) marks a domain as verified for this tenant, so their admin can connect support addresses on it and send replies from it. Verify it first: the customer adds a TXT record you give them (for example `akili-verify=<slug>`), and you check it with `dig +short TXT acme.example`. Without a verified domain a tenant can still use `<slug>@` or `<slug>-anything@` on your own inbound domain (`EMAIL_INBOUND_DOMAIN`). To verify a domain later:
 
@@ -103,7 +109,7 @@ Then the customer's admin, in the Admin Console (`https://<domain>/admin/`):
 1. Accepts the invitation and sets a password.
 2. Invites their agents and supervisors (*Users*). Each gets an email with their own link.
 3. Adds knowledge articles (*Knowledge*). The AI answers only from published articles.
-4. Reviews the AI agent (*AI agents*): name, disclosure, budget, model route, confidence threshold. Then sets it live and publishes. Until then, every chat goes straight to people.
+4. Reviews the AI agent (*AI agents*): name, disclosure, budget, model route (balanced by default; premium costs about twice as much), confidence threshold. Then sets it live and publishes. Until then, every chat goes straight to people.
 5. Sets the widget's allowed domains and colours (*Channels → Web chat*), then pastes the snippet on their site.
 
 WhatsApp numbers and support email addresses are connected as described in [channels.md](channels.md).

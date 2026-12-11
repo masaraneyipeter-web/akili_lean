@@ -212,7 +212,7 @@ function adaptAiAgents(rows: Row[], prompts: Row[]) {
     const versions = prompts.filter((p) => p.name === a.prompt_name && (p.organization_id === a.organization_id || p.organization_id === rootId));
     return {
       id: a.id, name: a.name, organizationId: orgRef(a.organization_id), persona: a.persona_name ?? a.name, tone: 'neutral',
-      modelRoute: addRoute(a.model_route ?? 'standard'), fallbackRoute: 'gw-llm/economy', promptName: a.prompt_name ?? '',
+      modelRoute: addRoute(a.model_route ?? 'balanced'), fallbackRoute: '', promptName: a.prompt_name ?? '',
       pinnedVersion: Number(versions.find((p) => p.status === 'live' || p.status === 'published')?.version ?? versions[0]?.version ?? 1),
       promptVersions: versions.map((p) => ({ version: Number(p.version), at: Date.parse(p.created_at), author: 'AI operations', changelog: p.changelog ?? '', eval: 'not_run' })),
       disclosure: a.disclosure_text ?? '', disclosureOptions: a.disclosure_text ? [a.disclosure_text] : [],

@@ -185,19 +185,12 @@ export function AiAgentEditorPage() {
           </Section>
 
           <Section title="Model & prompt" icon={<FlaskConical />} description="Production traffic uses the pinned version. Promotion is gated on a passing evaluation; rollback is one click.">
-            <FormRow label="Model route" htmlFor="ai-route" hint="Routes through gw-llm with the tenant’s jurisdiction allow-list.">
-              <div className="flex flex-wrap items-center gap-2">
-                <Select id="ai-route" value={a.modelRoute} onChange={(e) => patch({ modelRoute: e.target.value })} className="w-56 font-mono text-[13px]">
-                  <option>gw-llm/standard</option>
-                  <option>gw-llm/premium</option>
-                  <option>gw-llm/economy</option>
-                </Select>
-                <span className="text-xs text-muted">fallback</span>
-                <Select aria-label="Fallback route" value={a.fallbackRoute} onChange={(e) => patch({ fallbackRoute: e.target.value })} className="w-56 font-mono text-[13px]">
-                  <option>gw-llm/economy</option>
-                  <option>gw-llm/standard</option>
-                </Select>
-              </div>
+            <FormRow label="Model route" htmlFor="ai-route" hint="Balanced suits most support work. Premium is the most capable model and costs about twice as much; economy is the cheapest. A refused request goes to a person, never to another model.">
+              <Select id="ai-route" value={a.modelRoute} onChange={(e) => patch({ modelRoute: e.target.value })} className="w-64 text-[13px]">
+                <option value="gw-llm/balanced">Balanced (default)</option>
+                <option value="gw-llm/economy">Economy (lowest cost)</option>
+                <option value="gw-llm/premium">Premium (highest cost)</option>
+              </Select>
             </FormRow>
             <div className="-mx-4 border-t border-border">
               <Table>
