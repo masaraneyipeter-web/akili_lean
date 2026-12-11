@@ -170,6 +170,9 @@ export interface SlaClock {
   pausedAt?: number;
   pauseReason?: string;
   stoppedAt?: number;
+  /** Live mode: the clock runs on a business-hours calendar, and stops for the day at closesAt. */
+  businessHours?: boolean;
+  closesAt?: number;
 }
 
 export interface Conversation {

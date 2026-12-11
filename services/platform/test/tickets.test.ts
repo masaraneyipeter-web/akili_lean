@@ -186,4 +186,38 @@ describe('tickets and SLA clocks', () => {
     const events = (await c.query(`select data from app.outbox where type = 'akili.ticket.ticket.status_changed' and data->>'ticketId' = $1`, [r.json().id])).rows;
     expect(events.map((e) => e.data.to)).toEqual(['in_progress', 'resolved']); // created already assigned
   });
+
+  it('runs response clocks on the queue’s business hours, but the customer-waiting clock on the wall clock', async () => {
+    // A calendar that is closed today (open only on a holiday-free weekday other than today, in UTC).
+    const today = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date().getUTCDay()]!;
+    const other = today === 'mon' ? 'tue' : 'mon';
+    const hours = (await c.query(`insert into app.business_hours (tenant_id, organization_id, name, timezone, weekly) values ($1,$2,'Office','UTC',$3) returning id`,
+      [org.tenantId, org.orgId, { [other]: [['09:00', '17:00']] }])).rows[0].id;
+    await c.query(`update app.sla_policy set business_hours_id = $2 where id = $1`, [org.rows.sla_policy, hours]);
+    try {
+      const r = await email({ from: { address: 'kofi@customer.example', name: 'Kofi Mensah' }, text: 'Where is my order?', subject: 'Order late', messageId: '<bh-1@customer.example>' });
+      expect(r.statusCode).toBe(201);
+      await run();
+      const t = await ticketOf(r.json().conversationId);
+      const k = await clocks(t.id);
+      const fr = k.rows.find((x) => x.kind === 'first_response');
+      expect(fr.calendar).toMatchObject({ timezone: 'UTC' });
+      expect(k.rows.find((x) => x.kind === 'customer_waiting').calendar).toBeNull();
+
+      // The breach check is not due before the calendar's next opening (at least 09:00 on another day).
+      const due = (await c.query(`select min(run_at) as at from app.job where kind = 'sla.check' and payload->>'timerId' = $1`, [fr.id])).rows[0].at as Date;
+      const nextOpenEarliest = new Date(); nextOpenEarliest.setUTCHours(24 + 9, 0, 0, 0);
+      expect(due.getTime()).toBeGreaterThanOrEqual(nextOpenEarliest.getTime());
+
+      // The desk shows it as paused outside business hours, with the full target still left.
+      const dto = (await app.inject({ method: 'GET', url: `/v1/tickets/${t.id}`, headers: agent() })).json();
+      const clocksOut = (dto.ticket ?? dto).clocks as { kind: string; pausedAt?: number; pauseReason?: string; startedAt: number; targetMs: number }[];
+      const frOut = clocksOut.find((x) => x.kind === 'first_response')!;
+      expect(frOut.pauseReason).toBe('Outside business hours');
+      expect(frOut.pausedAt! - frOut.startedAt).toBe(0);
+      expect(clocksOut.find((x) => x.kind === 'customer_waiting')!.pausedAt).toBeUndefined();
+    } finally {
+      await c.query(`update app.sla_policy set business_hours_id = null where id = $1`, [org.rows.sla_policy]);
+    }
+  });
 });

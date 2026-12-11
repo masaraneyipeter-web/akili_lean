@@ -120,10 +120,12 @@ export function slaState(c: SlaClock, now: number) {
     const used = c.stoppedAt - c.startedAt;
     return { state: used <= c.targetMs ? ('met' as const) : ('breached_stopped' as const), remaining: c.targetMs - used, frac: 1 };
   }
-  const end = c.pausedAt ?? now;
+  // A business-hours clock stops for the day at closesAt, even before the next refresh says so.
+  const pausedAt = c.pausedAt ?? (c.closesAt !== undefined && now >= c.closesAt ? c.closesAt : undefined);
+  const end = pausedAt ?? now;
   const remaining = c.targetMs - (end - c.startedAt);
   const frac = remaining / c.targetMs;
-  if (c.pausedAt) return { state: 'paused' as const, remaining, frac };
+  if (pausedAt) return { state: 'paused' as const, remaining, frac };
   if (remaining <= 0) return { state: 'breached' as const, remaining, frac };
   if (frac <= 0.1) return { state: 'imminent' as const, remaining, frac };
   if (frac <= 0.25) return { state: 'warning' as const, remaining, frac };
@@ -159,7 +161,7 @@ export function SlaTimer({ clock, size = 'sm', showKind, className }: { clock: S
             : clock.targetMs >= 3_600_000
               ? formatSpan(s.remaining)
               : formatDuration(s.remaining);
-  const label = `${slaKindLabel[clock.kind]} SLA — ${clock.policy}. ${s.state === 'paused' ? `Paused: ${clock.pauseReason ?? ''}` : text}`;
+  const label = `${slaKindLabel[clock.kind]} SLA — ${clock.policy}. ${s.state === 'paused' ? `Paused: ${clock.pauseReason ?? (clock.businessHours ? 'Outside business hours' : '')}` : text}`;
   return (
     <Tooltip content={label}>
       <span

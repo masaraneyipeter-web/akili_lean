@@ -26,7 +26,7 @@ function useChecklist(): Step[] {
   return [
     { label: 'Organisations created', detail: LIVE ? `${s.orgs.length} end-client organisation${s.orgs.length === 1 ? '' : 's'}` : `${s.orgs.length} end-client organisations with branding, jurisdiction and residency`, state: s.orgs.length ? 'done' : 'todo', to: '/organisations', cta: 'Review' },
     { label: 'Channels connected', detail: LIVE ? `${channelsOk} of ${channelsTotal} channel connections active` : `${channelsOk} of ${channelsTotal} channel connections healthy — Nyota WhatsApp in Meta onboarding${emailOk < s.email.length ? ', a DKIM record is failing' : ''}`, state: channelsOk === channelsTotal ? 'done' : 'partial', to: '/channels', cta: 'Fix channels' },
-    { label: 'Queues & routing', detail: `${s.queues.length} queues with skills, language and overflow · ${s.skills.length} skills · ${s.calendars.length} calendars`, state: s.queues.length ? 'done' : 'todo', to: '/queues', cta: 'Review' },
+    { label: 'Queues & routing', detail: `${s.queues.length} queues with skills${LIVE ? ' and language' : ', language and overflow'} · ${s.skills.length} skills · ${s.calendars.length} calendars`, state: s.queues.length ? 'done' : 'todo', to: '/queues', cta: 'Review' },
     { label: 'SLA policies bound', detail: unbound ? `${unbound} queue(s) without an SLA policy` : `${s.slaPolicies.length} policies published · every queue bound to a policy and a calendar`, state: unbound ? 'partial' : 'done', to: '/sla', cta: 'Review' },
     { label: 'AI agents published', detail: `${aiLive} of ${s.aiAgents.length} live${aiLive < s.aiAgents.length ? (LIVE ? '' : ' — Mlima Assist has an unpublished draft') : ''} · disclosure on 100% of AI conversations`, state: aiLive === s.aiAgents.length ? 'done' : 'partial', to: '/ai/agents', cta: aiLive < s.aiAgents.length ? 'Publish' : 'Review' },
     { label: 'Knowledge ingested', detail: LIVE ? `${s.articles.length} articles in ${s.knowledgeBases.length} knowledge bases` : `${s.knowledgeBases.length} knowledge bases · ${s.knowledgeBases.reduce((a, k) => a + k.chunks, 0).toLocaleString()} chunks${staleKb ? ` · ${staleKb} not refreshed for a week` : ''}`, state: staleKb ? 'partial' : 'done', to: '/knowledge', cta: staleKb ? 'Re-ingest' : 'Review' },
@@ -53,10 +53,12 @@ export function OverviewPage() {
       }
       actions={
         <>
-          <Link to="/readiness" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>
-            <MonitorCheck />
-            Environment check
-          </Link>
+          {!LIVE && (
+            <Link to="/readiness" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>
+              <MonitorCheck />
+              Environment check
+            </Link>
+          )}
           <Link to="/audit" className={buttonVariants({ variant: 'secondary', size: 'sm' })}>
             <ScrollText />
             Audit log

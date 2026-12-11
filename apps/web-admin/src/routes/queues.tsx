@@ -250,9 +250,11 @@ export function QueueEditorPage() {
         <div className="space-y-4">
           <Section title="General" icon={<Inbox />}>
             <TextRow label="Name" value={q.name} onChange={(v) => patch({ name: v })} />
-            <FormRow label="Description" htmlFor="q-desc">
+            {!LIVE && (
+              <FormRow label="Description" htmlFor="q-desc">
               <Textarea id="q-desc" rows={2} value={q.description} onChange={(e) => patch({ description: e.target.value })} className="max-w-xl" />
             </FormRow>
+            )}
             <FormRow label="Channels" hint="Work items from these channels can be enqueued here.">
               <div className="flex flex-wrap gap-2">
                 {CHANNELS.map((c) => (
@@ -327,7 +329,8 @@ export function QueueEditorPage() {
                 ]}
               />
             </FormRow>
-            <FormRow label="Concurrency cost" hint="Capacity units one item consumes (agent capacity is 1.0). Defaults from the channel capability matrix.">
+            {!LIVE && (
+              <FormRow label="Concurrency cost" hint="Capacity units one item consumes (agent capacity is 1.0). Defaults from the channel capability matrix.">
               <div className="flex flex-wrap gap-4">
                 {CHANNELS.map((c) => (
                   <label key={c} className="flex items-center gap-2 text-xs text-muted">
@@ -337,26 +340,34 @@ export function QueueEditorPage() {
                 ))}
               </div>
             </FormRow>
-            <FormRow label="Limits" hint="Per-agent cap on simultaneous items from this queue, and offer/wrap-up timers.">
+            )}
+            <FormRow label={LIVE ? 'Offer timeout' : 'Limits'} hint={LIVE ? 'How long an offer waits for the agent before it moves to the next person.' : 'Per-agent cap on simultaneous items from this queue, and offer/wrap-up timers.'}>
               <div className="flex flex-wrap gap-5">
-                <label className="flex items-center gap-2 text-xs text-muted">
+                {!LIVE && (
+                  <label className="flex items-center gap-2 text-xs text-muted">
                   Max items
                   <NumberInput label="Max concurrent items" value={q.maxConcurrentItems} min={1} max={8} onChange={(v) => patch({ maxConcurrentItems: v })} />
                 </label>
+                )}
                 <label className="flex items-center gap-2 text-xs text-muted">
                   Offer timeout
                   <NumberInput label="Offer timeout seconds" value={q.offerTimeoutSec} min={5} max={120} suffix="s" onChange={(v) => patch({ offerTimeoutSec: v })} />
                 </label>
-                <label className="flex items-center gap-2 text-xs text-muted">
+                {!LIVE && (
+                  <label className="flex items-center gap-2 text-xs text-muted">
                   Wrap-up
                   <NumberInput label="Wrap-up seconds" value={q.wrapUpSec} min={0} max={600} suffix="s" onChange={(v) => patch({ wrapUpSec: v })} />
                 </label>
+                )}
               </div>
             </FormRow>
-            <SwitchRow label="Disposition required" hint="Agents must pick a disposition before closing." checked={q.dispositionRequired} onChange={(v) => patch({ dispositionRequired: v })} />
+            {!LIVE && (
+              <SwitchRow label="Disposition required" hint="Agents must pick a disposition before closing." checked={q.dispositionRequired} onChange={(v) => patch({ dispositionRequired: v })} />
+            )}
           </Section>
 
-          <Section
+          {!LIVE && (
+            <Section
             title="Priority rules"
             icon={<ArrowDown className="rotate-180" />}
             description="Boosts add to the computed 0–100 priority. Priority is never raw user input."
@@ -388,11 +399,14 @@ export function QueueEditorPage() {
               ))}
             </ul>
           </Section>
+          )}
 
-          <OverflowSection q={q} onChange={(overflow) => patch({ overflow })} />
+          {!LIVE && (
+            <OverflowSection q={q} onChange={(overflow) => patch({ overflow })} />
+          )}
 
-          <Section title="Service level & hours" icon={<Timer />}>
-            <FormRow label="SLA policy" htmlFor="q-sla" hint="Ticket clocks (first response, resolution) come from this policy.">
+          <Section title={LIVE ? 'Service level' : 'Service level & hours'} icon={<Timer />}>
+            <FormRow label="SLA policy" htmlFor="q-sla" hint="Response clocks (first response, resolution) come from this policy, on its business hours.">
               <div className="flex items-center gap-2">
                 <Select id="q-sla" value={q.slaPolicyId} onChange={(e) => patch({ slaPolicyId: e.target.value })} className="max-w-sm">
                   {orgSla.map((p) => (
@@ -406,7 +420,8 @@ export function QueueEditorPage() {
                 </Link>
               </div>
             </FormRow>
-            <FormRow label="Business hours" htmlFor="q-cal">
+            {!LIVE && (
+              <FormRow label="Business hours" htmlFor="q-cal">
               <Select id="q-cal" value={q.calendarId} onChange={(e) => patch({ calendarId: e.target.value })} className="max-w-sm">
                 {orgCals.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -415,12 +430,15 @@ export function QueueEditorPage() {
                 ))}
               </Select>
             </FormRow>
-            <FormRow label="Service-level target" hint="Real-time answer target shown on the supervisor wallboard.">
+            )}
+            {!LIVE && (
+              <FormRow label="Service-level target" hint="Real-time answer target shown on the supervisor wallboard.">
               <div className="flex items-center gap-2 text-xs text-muted">
                 <NumberInput label="Service level percent" value={q.serviceLevel.pct} min={50} max={100} suffix="% answered within" onChange={(v) => patch({ serviceLevel: { ...q.serviceLevel, pct: v } })} />
                 <NumberInput label="Service level seconds" value={q.serviceLevel.withinSec} min={10} max={86400} suffix="seconds" onChange={(v) => patch({ serviceLevel: { ...q.serviceLevel, withinSec: v } })} />
               </div>
             </FormRow>
+            )}
           </Section>
         </div>
 

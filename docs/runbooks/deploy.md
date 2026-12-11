@@ -109,7 +109,7 @@ Then the customer's admin, in the Admin Console (`https://<domain>/admin/`):
 1. Accepts the invitation and sets a password.
 2. Invites their agents and supervisors (*Users*). Each gets an email with their own link.
 3. Adds knowledge articles (*Knowledge*). The AI answers only from published articles.
-4. Reviews the AI agent (*AI agents*): name, disclosure, budget, model route (balanced by default; premium costs about twice as much), confidence threshold. Then sets it live and publishes. Until then, every chat goes straight to people.
+4. Reviews the AI agent (*AI agents*): name, disclosure, budget, model route (balanced by default; premium costs about twice as much), confidence threshold. The console shows only settings the platform acts on; screens such as guardrails, workflows and roles appear in the demo but not in a live workspace yet. Then sets it live and publishes. Until then, every chat goes straight to people.
 5. Sets the widget's allowed domains and colours (*Channels → Web chat*), then pastes the snippet on their site.
 
 WhatsApp numbers and support email addresses are connected as described in [channels.md](channels.md).

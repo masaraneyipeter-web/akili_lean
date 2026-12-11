@@ -2,6 +2,7 @@ import { emit } from '../../lib/events';
 import type { TenantContext, Tx } from '../../lib/db';
 import { enqueue, handleJob } from '../../lib/jobs';
 import { withTenant } from '../../lib/db';
+import { addBusinessMs, businessMs, closesAt, isOpen, toCalendar, type Calendar } from './calendar';
 
 export type SlaKind = 'first_response' | 'next_response' | 'resolution' | 'customer_waiting';
 export type SubjectType = 'ticket' | 'conversation';
@@ -9,7 +10,15 @@ export type SubjectType = 'ticket' | 'conversation';
 export interface TimerRow {
   id: string; organization_id: string; subject_type: SubjectType; subject_id: string; kind: SlaKind; policy_name: string | null;
   started_at: Date; target_ms: string; paused_at: Date | null; pause_reason: string | null; paused_ms: string;
-  stopped_at: Date | null; breached_at: Date | null;
+  stopped_at: Date | null; breached_at: Date | null; calendar: Calendar | null;
+}
+
+/** The business-hours calendar of an SLA policy (null: always open). */
+async function calendarFor(tx: Tx, policyId: string | null | undefined): Promise<Calendar | null> {
+  if (!policyId) return null;
+  const r = (await tx.query(`select b.timezone, b.weekly, b.holidays from app.sla_policy s join app.business_hours b on b.id = s.business_hours_id
+                             where s.id = $1`, [policyId])).rows[0];
+  return toCalendar(r);
 }
 
 /** Starts a clock (idempotent per subject + kind while one is running) and schedules its warning and breach checks. */
@@ -18,28 +27,40 @@ export async function startTimer(tx: Tx, ctx: TenantContext, t: { organizationId
   const running = await tx.query(`select id from app.sla_timer where subject_type = $1 and subject_id = $2 and kind = $3 and stopped_at is null`,
     [t.subjectType, t.subjectId, t.kind]);
   if (running.rows[0]) return running.rows[0].id as string;
+  // Customer waiting is the time the customer actually waited: wall clock, never business hours.
+  const calendar = t.kind === 'customer_waiting' ? null : await calendarFor(tx, t.policyId);
   const { rows } = await tx.query(
-    `insert into app.sla_timer (tenant_id, organization_id, subject_type, subject_id, kind, policy_id, policy_name, target_ms)
-     values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
-    [ctx.tenantId, t.organizationId, t.subjectType, t.subjectId, t.kind, t.policyId ?? null, t.policyName ?? null, t.targetMs]);
+    `insert into app.sla_timer (tenant_id, organization_id, subject_type, subject_id, kind, policy_id, policy_name, target_ms, calendar)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
+    [ctx.tenantId, t.organizationId, t.subjectType, t.subjectId, t.kind, t.policyId ?? null, t.policyName ?? null, t.targetMs, calendar ? JSON.stringify(calendar) : null]);
   await emit(tx, ctx, { type: 'akili.sla.timer.started', source: 'svc-sla', subject: rows[0].id, organizationId: t.organizationId,
     data: { timerId: rows[0].id, subjectType: t.subjectType, subjectId: t.subjectId, kind: t.kind, targetMs: t.targetMs } });
-  await scheduleChecks(tx, ctx, t.organizationId, rows[0].id, t.targetMs, 0);
+  await scheduleChecks(tx, ctx, t.organizationId, rows[0].id, t.targetMs, 0, calendar);
   return rows[0].id as string;
 }
 
-async function scheduleChecks(tx: Tx, ctx: TenantContext, organizationId: string, timerId: string, targetMs: number, elapsedMs: number) {
+/** Checks at 75% and 100% of the target, in business time from now. A calendar that never opens schedules none. */
+async function scheduleChecks(tx: Tx, ctx: TenantContext, organizationId: string, timerId: string, targetMs: number, elapsedMs: number, cal: Calendar | null) {
   const now = Date.now();
-  const warnAt = new Date(now + Math.max(0, targetMs * 0.75 - elapsedMs)); // amber at 25% remaining
-  const breachAt = new Date(now + Math.max(0, targetMs - elapsedMs));
-  await enqueue(tx, ctx, { kind: 'sla.check', organizationId, payload: { timerId }, runAt: warnAt });
-  await enqueue(tx, ctx, { kind: 'sla.check', organizationId, payload: { timerId }, runAt: breachAt });
+  const warnAt = addBusinessMs(cal, now, Math.max(0, targetMs * 0.75 - elapsedMs)); // amber at 25% remaining
+  const breachAt = addBusinessMs(cal, now, Math.max(0, targetMs - elapsedMs));
+  if (warnAt !== null) await enqueue(tx, ctx, { kind: 'sla.check', organizationId, payload: { timerId }, runAt: new Date(warnAt) });
+  if (breachAt !== null) await enqueue(tx, ctx, { kind: 'sla.check', organizationId, payload: { timerId }, runAt: new Date(breachAt) });
+}
+
+/** Database time, so pause arithmetic agrees with the timestamps it is compared against. */
+async function dbNow(tx: Tx): Promise<Date> {
+  return (await tx.query(`select now() as t`)).rows[0].t as Date;
 }
 
 export async function stopTimers(tx: Tx, subjectType: SubjectType, subjectId: string, kinds: SlaKind[]) {
-  await tx.query(`update app.sla_timer set stopped_at = now(),
-                    paused_ms = paused_ms + coalesce((extract(epoch from now() - paused_at) * 1000)::bigint, 0), paused_at = null
-                  where subject_type = $1 and subject_id = $2 and kind = any($3) and stopped_at is null`, [subjectType, subjectId, kinds]);
+  const now = await dbNow(tx);
+  const { rows } = await tx.query<TimerRow>(`select * from app.sla_timer where subject_type = $1 and subject_id = $2 and kind = any($3) and stopped_at is null for update`,
+    [subjectType, subjectId, kinds]);
+  for (const t of rows) {
+    const pausedMore = t.paused_at ? businessMs(t.calendar, t.paused_at.getTime(), now.getTime()) : 0;
+    await tx.query(`update app.sla_timer set stopped_at = $2, paused_ms = paused_ms + $3, paused_at = null where id = $1`, [t.id, now, pausedMore]);
+  }
 }
 
 export async function pauseTimers(tx: Tx, ctx: TenantContext, subjectType: SubjectType, subjectId: string, reason: string,
@@ -55,25 +76,39 @@ export async function pauseTimers(tx: Tx, ctx: TenantContext, subjectType: Subje
 }
 
 export async function resumeTimers(tx: Tx, ctx: TenantContext, subjectType: SubjectType, subjectId: string) {
-  const { rows } = await tx.query(`update app.sla_timer set paused_ms = paused_ms + (extract(epoch from now() - paused_at) * 1000)::bigint,
-      paused_at = null, pause_reason = null
-    where subject_type = $1 and subject_id = $2 and stopped_at is null and paused_at is not null
-    returning id, organization_id, target_ms, (extract(epoch from now() - started_at) * 1000)::bigint - paused_ms as elapsed`, [subjectType, subjectId]);
-  for (const r of rows) await scheduleChecks(tx, ctx, r.organization_id, r.id, Number(r.target_ms), Number(r.elapsed));
+  const now = await dbNow(tx);
+  const { rows } = await tx.query<TimerRow>(`select * from app.sla_timer where subject_type = $1 and subject_id = $2 and stopped_at is null and paused_at is not null for update`,
+    [subjectType, subjectId]);
+  for (const t of rows) {
+    const pausedMs = Number(t.paused_ms) + businessMs(t.calendar, t.paused_at!.getTime(), now.getTime());
+    await tx.query(`update app.sla_timer set paused_ms = $2, paused_at = null, pause_reason = null where id = $1`, [t.id, pausedMs]);
+    const resumed = { ...t, paused_ms: String(pausedMs), paused_at: null };
+    await scheduleChecks(tx, ctx, t.organization_id, t.id, Number(t.target_ms), elapsedMs(resumed, now.getTime()), t.calendar);
+  }
 }
 
+/** Business time the clock has run: open time since it started, less open time spent paused. */
 export function elapsedMs(t: TimerRow, now = Date.now()) {
   const end = t.stopped_at ? t.stopped_at.getTime() : t.paused_at ? t.paused_at.getTime() : now;
-  return end - t.started_at.getTime() - Number(t.paused_ms);
+  return Math.max(0, businessMs(t.calendar, t.started_at.getTime(), end) - Number(t.paused_ms));
 }
 
-/** The shape the front ends already render (SlaClock in @akili/testing). */
-export function timerDto(t: TimerRow) {
+export const OUTSIDE_HOURS = 'Outside business hours';
+
+/**
+ * The shape the front ends render (SlaClock in @akili/testing). They count down as `targetMs - (now - startedAt)`,
+ * so startedAt is the instant that makes that equal to the business time used. A running clock outside business
+ * hours shows as paused; closesAt says when a running clock will next stop for the day.
+ */
+export function timerDto(t: TimerRow, now = Date.now()) {
+  const el = elapsedMs(t, now);
+  const closed = !t.stopped_at && !t.paused_at && !isOpen(t.calendar, now);
+  const anchor = t.stopped_at?.getTime() ?? t.paused_at?.getTime() ?? now;
+  const close = !t.stopped_at && !t.paused_at && !closed ? closesAt(t.calendar, now) : null;
   return {
-    // startedAt is the effective start (shifted by time spent paused), which is how the front ends count down.
-    id: t.id, kind: t.kind, policy: t.policy_name ?? 'Default', startedAt: t.started_at.getTime() + Number(t.paused_ms), targetMs: Number(t.target_ms),
-    pausedMs: Number(t.paused_ms), pausedAt: t.paused_at?.getTime(), pauseReason: t.pause_reason ?? undefined,
-    stoppedAt: t.stopped_at?.getTime(), breachedAt: t.breached_at?.getTime(),
+    id: t.id, kind: t.kind, policy: t.policy_name ?? 'Default', startedAt: anchor - el, targetMs: Number(t.target_ms),
+    pausedMs: Number(t.paused_ms), pausedAt: closed ? now : t.paused_at?.getTime(), pauseReason: closed ? OUTSIDE_HOURS : t.pause_reason ?? undefined,
+    stoppedAt: t.stopped_at?.getTime(), breachedAt: t.breached_at?.getTime(), businessHours: !!t.calendar, closesAt: close ?? undefined,
   };
 }
 
@@ -120,7 +155,7 @@ export async function retargetTimers(tx: Tx, ctx: TenantContext, subjectType: Su
     const target = want < Number(t.target_ms) ? Math.max(want, el + 5 * 60_000) : want;
     await tx.query(`update app.sla_timer set target_ms = $2, warned_at = null where id = $1`, [t.id, target]);
     changed.push({ kind: t.kind, before: Number(t.target_ms), after: target });
-    if (!t.paused_at) await scheduleChecks(tx, ctx, t.organization_id, t.id, target, el);
+    if (!t.paused_at) await scheduleChecks(tx, ctx, t.organization_id, t.id, target, el, t.calendar);
   }
   return changed;
 }

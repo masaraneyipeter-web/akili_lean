@@ -40,7 +40,7 @@ const routeTree = rootRoute.addChildren([
   r('/readiness', na('Environment check', ReadinessPage)),
   r('/organisations', OrganisationsPage),
   r('/users', UsersPage),
-  r('/roles', RolesPage),
+  r('/roles', na('Roles & permissions', RolesPage)),
   r('/queues', QueuesPage),
   r('/queues/$queueId', QueueEditorPage),
   r('/skills', SkillsPage),
