@@ -90,7 +90,7 @@ It prints JSON with:
 
 It runs in the one-off `migrate` container because only that container holds the database owner's password; the running platform never does.
 
-`--ai-cap` is the customer's monthly AI spending cap in USD, across all its organisations (default 50). It sits above the per-organisation budgets their admin sets in the console, and their admin cannot raise it. When it is reached, new conversations go straight to people until the month turns (the platform logs `tenant ai cap reached`). Price it into the customer's plan. To change it:
+`--ai-cap` is the customer's monthly AI spending cap in USD, across all its organisations (default 50). It sits above the per-organisation budgets their admin sets in the console, and their admin cannot raise it. When it is reached, new conversations go straight to people until the month turns (the platform logs `tenant ai cap reached`). At 80% and again at 100% the platform emails you (`OPERATOR_EMAIL`) and the customer's active admins, once each per month. Price the cap into the customer's plan. To change it:
 
 ```bash
 docker compose --env-file .env run --rm migrate node dist/set-ai-cap.js --slug acme --usd 120
