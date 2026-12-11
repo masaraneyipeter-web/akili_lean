@@ -7,7 +7,7 @@ import { KV, LockNote, OrgTag, fmtMinutes } from '../components/bits';
 import { FormRow, Section, Slider, SwitchRow, TextRow, ToggleChip } from '../components/form';
 import { Page } from '../components/page';
 import { VersionBar, VersionCell, useVersioned } from '../components/versioning';
-import { LIVE } from '../lib/live';
+import { SHOW_UNBUILT } from '../lib/live';
 import { useAdmin, useScope } from '../store';
 
 const PRIOS: Priority[] = ['urgent', 'high', 'normal', 'low'];
@@ -132,13 +132,13 @@ export function SlaEditorPage() {
         <div className="space-y-4">
           <Section title="Policy" icon={<Timer />}>
             <TextRow label="Name" value={p.name} onChange={(v) => patch({ name: v })} />
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <FormRow label="Description" htmlFor="sla-desc">
               <Textarea id="sla-desc" rows={2} value={p.description} onChange={(e) => patch({ description: e.target.value })} className="max-w-xl" />
             </FormRow>
             )}
             <TextRow label="Applies when" hint="Matching condition evaluated when a ticket is created or re-queued." value={p.appliesTo} onChange={(v) => patch({ appliesTo: v })} />
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <SwitchRow label="Regulated" hint="Regulated policies cannot pause on third-party waits and cannot be auto-closed by silence timers." checked={p.regulated} onChange={(v) => patch({ regulated: v, pauseOn: v ? p.pauseOn.filter((s) => s !== 'pending_third_party') : p.pauseOn })} />
             )}
           </Section>
@@ -203,12 +203,12 @@ export function SlaEditorPage() {
                 )}
               </div>
             </FormRow>
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <SwitchRow label="Customer-waiting clock" hint="Tracks how long the customer has been waiting on us, including while other clocks are paused." checked={p.customerWaiting} onChange={(v) => patch({ customerWaiting: v })} />
             )}
           </Section>
 
-          {!LIVE && (
+          {SHOW_UNBUILT && (
             <Section title="Pause rules" icon={<Pause />} description="Which statuses pause the first-response and resolution clocks.">
             <FormRow label="Pause on" hint="Pending statuses require a reason — the anti-gaming invariant cannot be disabled.">
               <div className="flex flex-wrap gap-2">
@@ -228,7 +228,7 @@ export function SlaEditorPage() {
           </Section>
           )}
 
-          {!LIVE && (
+          {SHOW_UNBUILT && (
             <Section
             title="Warning & breach escalation"
             icon={<BellRing />}
@@ -276,7 +276,7 @@ export function SlaEditorPage() {
 
         <aside className="space-y-4 xl:sticky xl:top-16 xl:self-start">
           <ClockPreview policy={p} />
-          {!LIVE && (
+          {SHOW_UNBUILT && (
           <Card>
             <CardHeader title="Clock behaviour by status" description="Derived from this policy and the lifecycle" />
             <CardBody>

@@ -1,5 +1,5 @@
 import type { NavItem } from '@akili/ui';
-import { LIVE } from './lib/live';
+import { SHOW_UNBUILT } from './lib/live';
 import {
   Award,
   BookOpen,
@@ -74,10 +74,10 @@ const allNav: AdminNavItem[] = [
 ];
 
 /**
- * Screens the platform does not act on yet. In live mode they are left out of the console (their routes show
- * "not available"), so an admin is never offered a setting that changes nothing. The demo keeps them.
+ * Screens the platform does not act on yet. They are left out of the console, in live mode and in the demo (their
+ * routes show "not available"), so nobody is offered a setting that changes nothing. See SHOW_UNBUILT.
  */
-export const NOT_IN_LIVE = ['/readiness', '/roles', '/statuses', '/fields', '/ai/tools', '/ai/handover', '/ai/guardrails', '/ai/languages',
+export const UNBUILT = ['/readiness', '/roles', '/statuses', '/fields', '/ai/tools', '/ai/handover', '/ai/guardrails', '/ai/languages',
   '/ai/evaluations', '/workflows', '/features'];
 
-export const nav: AdminNavItem[] = LIVE ? allNav.filter((n) => !n.v1 && !NOT_IN_LIVE.includes(n.to)) : allNav;
+export const nav: AdminNavItem[] = SHOW_UNBUILT ? allNav : allNav.filter((n) => !n.v1 && !UNBUILT.includes(n.to));

@@ -8,7 +8,7 @@ import { CopyButton, HealthBadge, LockNote, Mono, OrgTag, type Health } from '..
 import { FormRow, Section, SelectRow, SwitchRow, TextRow } from '../components/form';
 import { Page } from '../components/page';
 import { VersionBar, VersionStatus, useVersioned } from '../components/versioning';
-import { LIVE } from '../lib/live';
+import { LIVE, SHOW_UNBUILT } from '../lib/live';
 import { useAdmin, useScope } from '../store';
 
 /* ------------------------------------------------------------------ shared */
@@ -221,17 +221,17 @@ function WebChatEditor({ id }: { id: string }) {
                 <Input aria-label="Brand colour hex" value={w.brandColor} onChange={(e) => patch({ brandColor: e.target.value })} className="w-28 font-mono" />
               </div>
             </FormRow>
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <SelectRow label="Position" value={w.position} onChange={(v) => patch({ position: v })} options={[{ value: 'right', label: 'Bottom right' }, { value: 'left', label: 'Bottom left' }]} />
             )}
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <TextRow label="Launcher label" value={w.launcherLabel} onChange={(v) => patch({ launcherLabel: v })} />
             )}
             <FormRow label="Greeting" htmlFor="wc-greet" hint="Shown above the AI disclosure when the widget opens.">
               <Textarea id="wc-greet" rows={2} value={w.greeting} onChange={(e) => patch({ greeting: e.target.value })} className="max-w-xl" />
             </FormRow>
           </Section>
-          {!LIVE && (
+          {SHOW_UNBUILT && (
             <Section title="Conversation" icon={<MessageCircle />}>
             <SwitchRow label="Ask for name" checked={w.preChat.name} onChange={(v) => patch({ preChat: { ...w.preChat, name: v } })} />
             <SwitchRow label="Ask for email" checked={w.preChat.email} onChange={(v) => patch({ preChat: { ...w.preChat, email: v } })} />
@@ -375,7 +375,7 @@ function WhatsAppEditor({ id }: { id: string }) {
   const done = w.onboardingSteps.filter((s) => s.done).length;
   return (
     <>
-      {!LIVE && (
+      {SHOW_UNBUILT && (
         <VersionBar kind="whatsapp" id={w.id} form={form} dirty={dirty} onReset={reset} />
       )}
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
@@ -490,7 +490,7 @@ function WhatsAppEditor({ id }: { id: string }) {
                 </div>
               )}
               {w.messagingLimit && <div className="text-xs text-muted">{w.messagingLimit}</div>}
-              {!LIVE && (
+              {SHOW_UNBUILT && (
                 <label className="flex items-start justify-between gap-3">
                 <span>
                   <span className="block text-[13px] font-medium text-fg">Service conversations only</span>
@@ -629,7 +629,7 @@ function EmailEditor({ id }: { id: string }) {
   const preview = e.signature.replace('{{agent.first_name}}', 'Wanjiru');
   return (
     <>
-      {!LIVE && (
+      {SHOW_UNBUILT && (
         <VersionBar kind="email" id={e.id} form={form} dirty={dirty} onReset={reset} />
       )}
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
@@ -653,7 +653,7 @@ function EmailEditor({ id }: { id: string }) {
                       <Mono className="text-[13px]">{a.address}</Mono>
                     </Td>
                     <Td>
-                      {LIVE ? (
+                      {!SHOW_UNBUILT ? (
                         <span className="text-[13px] text-fg">{queues.find((q) => q.id === a.queueId)?.name ?? '—'}</span>
                       ) : (
                         <Select aria-label={`Queue for ${a.address}`} value={a.queueId} onChange={(ev) => patch({ addresses: e.addresses.map((x, j) => (j === i ? { ...x, queueId: ev.target.value } : x)) })} className="w-52">
@@ -681,7 +681,7 @@ function EmailEditor({ id }: { id: string }) {
             <AddAddress domain={e.domain} onAdd={(address, queueId) => patch({ addresses: [...e.addresses, { address, queueId, verified: false, received7d: 0 }] })} queues={queues.filter((q) => q.organizationId === e.organizationId)} />
           </Card>
 
-          {!LIVE && (
+          {SHOW_UNBUILT && (
             <Section title="Outbound" icon={<Send />}>
             <TextRow label="Reply from" value={e.replyFrom} onChange={(v) => patch({ replyFrom: v })} />
             <FormRow label="Signature" htmlFor="em-sig" hint={<>Placeholders: <Mono>{'{{agent.first_name}}'}</Mono>. Regulatory footers belong here.</>}>

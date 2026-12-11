@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { createHashHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { AppShell } from './layout/AppShell';
-import { LIVE } from './lib/live';
+import { SHOW_UNBUILT } from './lib/live';
 import { NotAvailable, NotFound } from './routes/not-found';
 import { OverviewPage } from './routes/overview';
 import { ReadinessPage } from './routes/readiness';
@@ -32,8 +32,8 @@ const rootRoute = createRootRoute({ component: AppShell, notFoundComponent: NotF
 
 const r = (path: string, component: () => ReactNode) => createRoute({ getParentRoute: () => rootRoute, path, component });
 
-/** In live mode, screens with no backend yet say so instead of showing sample data. */
-const na = (title: string, component: () => ReactNode) => (LIVE ? () => <NotAvailable title={title} /> : component);
+/** Screens not built yet say so, in live mode and in the demo, instead of showing sample data. */
+const na = (title: string, component: () => ReactNode) => (SHOW_UNBUILT ? component : () => <NotAvailable title={title} />);
 
 const routeTree = rootRoute.addChildren([
   r('/', OverviewPage),

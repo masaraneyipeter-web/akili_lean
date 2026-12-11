@@ -4,7 +4,7 @@ import { AiBadge, Badge, Button, Card, CardBody, CardHeader, ChannelIcon, Dialog
 import { Link, useParams } from '@tanstack/react-router';
 import { ArrowLeft, ArrowUpCircle, Bot, CheckCircle2, Coins, FlaskConical, Gauge, Globe, Loader2, Lock, MessageSquareQuote, RotateCcw, Shield, Sparkles, Wrench, XCircle } from 'lucide-react';
 import { useState } from 'react';
-import { LIVE } from '../lib/live';
+import { SHOW_UNBUILT } from '../lib/live';
 import { KV, LockNote, Meter, OrgTag, usd } from '../components/bits';
 import { FormRow, NumberInput, Section, Slider, TextRow } from '../components/form';
 import { Page } from '../components/page';
@@ -143,12 +143,12 @@ export function AiAgentEditorPage() {
         <div className="space-y-4">
           <Section title="Identity" icon={<Sparkles />}>
             <TextRow label="Name" hint="Shown to customers in the disclosure and chat header." value={a.name} onChange={(v) => patch({ name: v })} />
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <FormRow label="Persona" htmlFor="ai-persona" hint="Behavioural brief. Compiled into the pinned prompt at runtime — never free-text in code.">
               <Textarea id="ai-persona" rows={4} value={a.persona} onChange={(e) => patch({ persona: e.target.value })} />
             </FormRow>
             )}
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <FormRow label="Tone">
               <Segmented label="Tone" value={a.tone} onChange={(v) => patch({ tone: v })} options={[{ value: 'warm', label: 'Warm' }, { value: 'neutral', label: 'Neutral' }, { value: 'formal', label: 'Formal' }]} />
             </FormRow>
@@ -189,7 +189,7 @@ export function AiAgentEditorPage() {
             </FormRow>
           </Section>
 
-          <Section title={LIVE ? 'Model' : 'Model & prompt'} icon={<FlaskConical />} description={LIVE ? undefined : 'Production traffic uses the pinned version. Promotion is gated on a passing evaluation; rollback is one click.'}>
+          <Section title={SHOW_UNBUILT ? 'Model & prompt' : 'Model'} icon={<FlaskConical />} description={!SHOW_UNBUILT ? undefined : 'Production traffic uses the pinned version. Promotion is gated on a passing evaluation; rollback is one click.'}>
             <FormRow label="Model route" htmlFor="ai-route" hint="Balanced suits most support work. Premium is the most capable model and costs about twice as much; economy is the cheapest. A refused request goes to a person, never to another model.">
               <Select id="ai-route" value={a.modelRoute} onChange={(e) => patch({ modelRoute: e.target.value })} className="w-64 text-[13px]">
                 <option value="gw-llm/balanced">Balanced (default)</option>
@@ -197,7 +197,7 @@ export function AiAgentEditorPage() {
                 <option value="gw-llm/premium">Premium (highest cost)</option>
               </Select>
             </FormRow>
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <div className="-mx-4 border-t border-border">
               <Table>
                 <thead>
@@ -261,12 +261,12 @@ export function AiAgentEditorPage() {
             <FormRow label="Resolution-bearing turn" hint="Default 0.62. A higher value hands over sooner.">
               <Slider label="Resolution confidence threshold" value={a.thresholds.resolution} min={0.4} max={0.95} step={0.01} onChange={(v) => patch({ thresholds: { ...a.thresholds, resolution: v } })} marks={[{ at: 0.62, label: 'default 0.62' }]} />
             </FormRow>
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <FormRow label="Turn with a Tier 1/2 tool" hint="Default 0.75. Applies when the turn reads sensitive data or writes.">
               <Slider label="Tool-turn confidence threshold" value={a.thresholds.tool} min={0.5} max={0.95} step={0.01} onChange={(v) => patch({ thresholds: { ...a.thresholds, tool: v } })} marks={[{ at: 0.75, label: 'default 0.75' }]} />
             </FormRow>
             )}
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <FormRow label="T3 languages" hint="Translation-mediated languages escalate sooner. The raise is added to both thresholds.">
               <NumberInput label="T3 threshold raise" value={a.t3Raise} min={0} max={0.2} step={0.01} onChange={(v) => patch({ t3Raise: v })} suffix={`→ ${(a.thresholds.resolution + a.t3Raise).toFixed(2)} / ${(a.thresholds.tool + a.t3Raise).toFixed(2)}`} />
             </FormRow>
@@ -282,7 +282,7 @@ export function AiAgentEditorPage() {
                 </div>
               </FormRow>
             ))}
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <FormRow label="Voice" hint="Voice and WebRTC arrive in V1.">
               <div className="flex items-center gap-3">
                 <Switch aria-label="AI on voice (V1)" checked={false} disabled />
@@ -292,7 +292,7 @@ export function AiAgentEditorPage() {
             )}
           </Section>
 
-          {!LIVE && (
+          {SHOW_UNBUILT && (
             <Section title="Tools" icon={<Wrench />} description="Which registered tools this agent may call. Autonomy per tier is set in the tool registry.">
             <ul className="divide-y divide-border">
               {orgTools.map((t) => {
@@ -325,16 +325,16 @@ export function AiAgentEditorPage() {
           </Section>
           )}
 
-          <Section title="Budget" icon={<Coins />} description={LIVE ? 'Every model call is attributed to this organisation. At the budget, conversations go to people.' : 'Every model call is attributed and budgeted. Hitting the cap never fails a customer.'}>
+          <Section title="Budget" icon={<Coins />} description={!SHOW_UNBUILT ? 'Every model call is attributed to this organisation. At the budget, conversations go to people.' : 'Every model call is attributed and budgeted. Hitting the cap never fails a customer.'}>
             <FormRow label="Monthly budget" hint="USD, this organisation.">
               <NumberInput label="Monthly budget USD" value={a.monthlyBudgetUsd} min={0} step={50} onChange={(v) => patch({ monthlyBudgetUsd: v })} suffix="USD / month" />
             </FormRow>
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <FormRow label="Soft warning" hint="Notify the AI operator at this share of budget.">
               <Slider label="Soft warning percent" value={a.softWarnPct} min={50} max={95} step={5} onChange={(v) => patch({ softWarnPct: v })} format={(v) => `${v}%`} />
             </FormRow>
             )}
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <FormRow label="At the hard stop">
               <Segmented
                 label="Hard stop behaviour"
@@ -366,13 +366,13 @@ export function AiAgentEditorPage() {
                 <KV k="Conversations (30 d)">{a.conversations30d.toLocaleString()}</KV>
                 <KV k="Contained">{Math.round(a.containment * 100)}%</KV>
                 <KV k="Knowledge">{a.knowledgeBaseIds.map((k) => kbs.find((x) => x.id === k)?.name).join(', ')}</KV>
-                {!LIVE && (
+                {SHOW_UNBUILT && (
                   <KV k="Tools allowed">{a.toolIds.length}</KV>
                 )}
               </dl>
             </CardBody>
           </Card>
-          {!LIVE && (
+          {SHOW_UNBUILT && (
           <Card>
             <CardHeader
               title="AI languages"

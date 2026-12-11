@@ -11,6 +11,7 @@ import { useOverview } from '../lib/hooks';
 import { useSeed } from '../lib/query';
 import { orgLabel, useOrgFilter } from '../store/org';
 import { useUi } from '../store/ui';
+import { SHOW_UNBUILT } from '../lib/unbuilt';
 
 export function OverviewPage() {
   const seed = useSeed('wallboard', queueLive);
@@ -78,9 +79,11 @@ export function OverviewPage() {
                 title="Needs attention"
                 description={`${items.length} items · highest risk first`}
                 actions={
-                  <Link to="/escalations" className="text-xs font-medium text-primary hover:underline">
-                    Escalations
-                  </Link>
+                  SHOW_UNBUILT ? (
+                    <Link to="/escalations" className="text-xs font-medium text-primary hover:underline">
+                      Escalations
+                    </Link>
+                  ) : undefined
                 }
               />
               <div className="min-h-0 flex-1">

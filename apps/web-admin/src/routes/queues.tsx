@@ -8,7 +8,7 @@ import { KV, LockNote, OrgTag, fmtSeconds } from '../components/bits';
 import { ChoiceCards, FormRow, NumberInput, Section, SwitchRow, TextRow, ToggleChip } from '../components/form';
 import { Page } from '../components/page';
 import { VersionBar, VersionCell, useVersioned } from '../components/versioning';
-import { LIVE, newId } from '../lib/live';
+import { LIVE, SHOW_UNBUILT, newId } from '../lib/live';
 import { useAdmin, useScope } from '../store';
 
 const CHANNELS: Channel[] = ['web_chat', 'whatsapp', 'email'];
@@ -250,7 +250,7 @@ export function QueueEditorPage() {
         <div className="space-y-4">
           <Section title="General" icon={<Inbox />}>
             <TextRow label="Name" value={q.name} onChange={(v) => patch({ name: v })} />
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <FormRow label="Description" htmlFor="q-desc">
               <Textarea id="q-desc" rows={2} value={q.description} onChange={(e) => patch({ description: e.target.value })} className="max-w-xl" />
             </FormRow>
@@ -329,7 +329,7 @@ export function QueueEditorPage() {
                 ]}
               />
             </FormRow>
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <FormRow label="Concurrency cost" hint="Capacity units one item consumes (agent capacity is 1.0). Defaults from the channel capability matrix.">
               <div className="flex flex-wrap gap-4">
                 {CHANNELS.map((c) => (
@@ -341,9 +341,9 @@ export function QueueEditorPage() {
               </div>
             </FormRow>
             )}
-            <FormRow label={LIVE ? 'Offer timeout' : 'Limits'} hint={LIVE ? 'How long an offer waits for the agent before it moves to the next person.' : 'Per-agent cap on simultaneous items from this queue, and offer/wrap-up timers.'}>
+            <FormRow label={!SHOW_UNBUILT ? 'Offer timeout' : 'Limits'} hint={!SHOW_UNBUILT ? 'How long an offer waits for the agent before it moves to the next person.' : 'Per-agent cap on simultaneous items from this queue, and offer/wrap-up timers.'}>
               <div className="flex flex-wrap gap-5">
-                {!LIVE && (
+                {SHOW_UNBUILT && (
                   <label className="flex items-center gap-2 text-xs text-muted">
                   Max items
                   <NumberInput label="Max concurrent items" value={q.maxConcurrentItems} min={1} max={8} onChange={(v) => patch({ maxConcurrentItems: v })} />
@@ -353,7 +353,7 @@ export function QueueEditorPage() {
                   Offer timeout
                   <NumberInput label="Offer timeout seconds" value={q.offerTimeoutSec} min={5} max={120} suffix="s" onChange={(v) => patch({ offerTimeoutSec: v })} />
                 </label>
-                {!LIVE && (
+                {SHOW_UNBUILT && (
                   <label className="flex items-center gap-2 text-xs text-muted">
                   Wrap-up
                   <NumberInput label="Wrap-up seconds" value={q.wrapUpSec} min={0} max={600} suffix="s" onChange={(v) => patch({ wrapUpSec: v })} />
@@ -361,12 +361,12 @@ export function QueueEditorPage() {
                 )}
               </div>
             </FormRow>
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <SwitchRow label="Disposition required" hint="Agents must pick a disposition before closing." checked={q.dispositionRequired} onChange={(v) => patch({ dispositionRequired: v })} />
             )}
           </Section>
 
-          {!LIVE && (
+          {SHOW_UNBUILT && (
             <Section
             title="Priority rules"
             icon={<ArrowDown className="rotate-180" />}
@@ -401,11 +401,11 @@ export function QueueEditorPage() {
           </Section>
           )}
 
-          {!LIVE && (
+          {SHOW_UNBUILT && (
             <OverflowSection q={q} onChange={(overflow) => patch({ overflow })} />
           )}
 
-          <Section title={LIVE ? 'Service level' : 'Service level & hours'} icon={<Timer />}>
+          <Section title={!SHOW_UNBUILT ? 'Service level' : 'Service level & hours'} icon={<Timer />}>
             <FormRow label="SLA policy" htmlFor="q-sla" hint="Response clocks (first response, resolution) come from this policy, on its business hours.">
               <div className="flex items-center gap-2">
                 <Select id="q-sla" value={q.slaPolicyId} onChange={(e) => patch({ slaPolicyId: e.target.value })} className="max-w-sm">
@@ -420,7 +420,7 @@ export function QueueEditorPage() {
                 </Link>
               </div>
             </FormRow>
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <FormRow label="Business hours" htmlFor="q-cal">
               <Select id="q-cal" value={q.calendarId} onChange={(e) => patch({ calendarId: e.target.value })} className="max-w-sm">
                 {orgCals.map((c) => (
@@ -431,7 +431,7 @@ export function QueueEditorPage() {
               </Select>
             </FormRow>
             )}
-            {!LIVE && (
+            {SHOW_UNBUILT && (
               <FormRow label="Service-level target" hint="Real-time answer target shown on the supervisor wallboard.">
               <div className="flex items-center gap-2 text-xs text-muted">
                 <NumberInput label="Service level percent" value={q.serviceLevel.pct} min={50} max={100} suffix="% answered within" onChange={(v) => patch({ serviceLevel: { ...q.serviceLevel, pct: v } })} />
