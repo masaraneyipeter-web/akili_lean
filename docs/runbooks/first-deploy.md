@@ -15,8 +15,8 @@ Work top to bottom: each step depends on the ones before it. Tick each box only 
 | AI cap warning emails (80% and 100%) | The same in-memory transport | 6 |
 | Cloudflare Turnstile | A stand-in for Cloudflare's siteverify endpoint; the widget script was never loaded from Cloudflare | 7 |
 | Cloudflare Email Routing and the email Worker | Signed requests posted locally, as the Worker would send them; the Worker itself was never deployed | 8 |
-| SPF, DKIM and DMARC verdicts from Cloudflare | Hand-written verdict headers | 8 |
-| WhatsApp Cloud API (Meta Graph API) | A local fake Graph server: webhook signatures, token check, sending and templates | 9 |
+| SPF, DKIM and DMARC verdicts from Cloudflare | Hand-written verdict headers. Cloudflare may not pass these to Workers at all ([workerd #6740](https://github.com/cloudflare/workerd/issues/6740)) | 8 |
+| WhatsApp Cloud API (Meta Graph API) | A local fake Graph server: webhook signatures, token check, account subscription, sending and templates | 9 |
 | Backups to Cloudflare R2, and the restore test | The scripts ran inside the database container against a local folder; the backup image was never built (the sandbox blocks Alpine's package server) | 10 |
 | Uptime check | Nothing | 11 |
 
@@ -87,11 +87,20 @@ PASS  premium  claude-opus-5-5          1650 ms  31+2 tokens  stop=end_turn
 
 ## 5. Sending email
 
+First check that the server can reach your SMTP provider. Use port 587: Hetzner blocks outgoing 465 and 25 on new servers.
+
+```bash
+docker compose exec platform node -e "require('net').connect(587, process.argv[1]).on('connect', () => { console.log('ok'); process.exit(0) }).on('error', (e) => { console.log(e.code); process.exit(1) })" email-smtp.af-south-1.amazonaws.com
+```
+
+- [ ] **Pass if** it prints `ok` (use your provider's host), and `SMTP_URL` in `.env` uses `:587`.
+
 In the Admin Console of the test tenant (*Users*), invite a second address you can read.
 
 - [ ] **Pass if** the invitation arrives within a minute, is not in spam, and its link opens the sign-up page.
 - If it doesn't arrive: `docker compose logs platform | grep -i smtp`. With Amazon SES, a new account is in the *sandbox* and can send only to verified addresses until you request production access.
 - Then check the headers of the received email (in Gmail: *Show original*): **SPF: PASS** and **DKIM: PASS** for your sending domain. If either fails, fix the DNS records your SMTP provider gave you before any customer email goes out.
+- [ ] Your inbound domain (`EMAIL_INBOUND_DOMAIN`) is also verified at your SMTP provider, with its DKIM records. Step 8's reply is sent from it. If it also has Cloudflare Email Routing's SPF record, both providers' `include:`s are in that one record.
 
 ## 6. AI cap warning emails
 
@@ -131,9 +140,11 @@ The widget has to run on a real website for Turnstile to check it. If you have n
 
 1. Deploy the Worker and route a test address to it: [channels.md](channels.md) → *Email → Inbound*, steps 1 to 3. For the test, use `akili-test@<EMAIL_INBOUND_DOMAIN>`, which needs no domain verification.
 2. In the test tenant, connect that address (*Channels → Email*).
-3. From your own mailbox (Gmail or similar), send it an email.
+3. In `infra/cloudflare/email-worker`, start `npx wrangler tail` and leave it running.
+4. From your own mailbox (Gmail or similar), send it an email.
 
-- [ ] **Pass if** the email appears in the Agent Desktop within a minute, without a "verify the sender" note (Cloudflare passed SPF, DKIM and DMARC).
+- [ ] **Pass if** the email appears in the Agent Desktop within a minute, without a "verify the sender" note.
+- [ ] **Pass if** `wrangler tail` shows `"msg":"akili inbound"` with `"authResults":true` and `"senderAuthenticated":true`. This is the only proof that sender checks work: with `"authResults":false` Cloudflare passed no SPF, DKIM or DMARC verdict, the note can never appear, and a forged sender could join another customer's thread. **If it is `false`, do not onboard an email customer** until the Worker verifies DKIM itself; tell your developer.
 - [ ] Reply from the Agent Desktop. **Pass if** the reply arrives in your mailbox in the same thread, and replying to it again lands in the same conversation.
 - If nothing arrives: `npx wrangler tail` in `infra/cloudflare/email-worker` shows the Worker's view. A `403` ("Bad signature") from the platform means `EMAIL_INBOUND_SECRET` differs between the Worker and `.env`.
 
@@ -141,16 +152,20 @@ The widget has to run on a real website for Turnstile to check it. If you have n
 
 This needs a Meta app with a WhatsApp number. Meta's free test number is enough for this step (*WhatsApp → API Setup*); a customer's real number needs business verification first.
 
-1. Do the one-time setup in [channels.md](channels.md) → *WhatsApp*. In Meta's webhook screen, click *Verify and save*.
+1. Do the one-time setup in [channels.md](channels.md) → *WhatsApp*, including Live mode. In Meta's webhook screen, click *Verify and save*.
    - [ ] **Pass if** Meta accepts the callback URL.
-2. Connect the number to the test tenant, as in *Per customer*, step 3, with its token.
-   - [ ] **Pass if** the connection is created. `whatsapp_unverified` means the token cannot see that number in Meta.
-3. From your phone, send the number a WhatsApp message.
+2. In *API Setup*, add your own phone as a recipient of the test number (Meta's test number only messages numbers on that list).
+3. Create a System User token as in *Per customer*, step 2, with both permissions. The temporary token on *API Setup* expires within about a day.
+4. Connect the number to the test tenant, as in *Per customer*, step 3, with its phone number ID, WhatsApp Business Account ID and token.
+   - [ ] **Pass if** the connection is created. `whatsapp_unverified` means the token cannot see that number in that account; `whatsapp_subscribe_failed` means the token lacks `whatsapp_business_management`.
+5. From your phone, send the number a WhatsApp message.
    - [ ] **Pass if** it appears in the Agent Desktop, and your reply from the desk arrives on your phone.
-4. Template messages: wait 24 hours after your last message, or use a conversation older than that, and send an approved template from the desk.
+6. Template messages: a test account has only the `hello_world` template. Add it to the connection's `config.templates` (`{ "name": "hello_world", "language": "en_US", "body": "Hello World", "status": "approved" }`), wait 24 hours after your last message, or use a conversation older than that, and send it from the desk.
    - [ ] **Pass if** it arrives. Meta charges per template message; see its pricing for your country.
 
 A `403` on Meta's deliveries in the platform log means `WHATSAPP_APP_SECRET` is wrong.
+
+Before the first WhatsApp customer, repeat steps 4 and 5 with their real number: that is the first time the subscription reaches a WhatsApp Business Account outside your own. The code calls Graph API `v23.0`, which Meta supports until 8 October 2027; move to a newer version before then.
 
 ## 10. Backups and a real restore
 
