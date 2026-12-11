@@ -60,6 +60,10 @@ export default {
         // Attachment bodies are not uploaded in the lean footprint; the agent sees their names.
         attachments: (mail.attachments ?? []).slice(0, 50).map((a) => ({ filename: a.filename ?? null, mimeType: a.mimeType ?? null, size: a.content?.byteLength ?? null })),
       };
+      // One line per message, for `wrangler tail`: did Cloudflare hand over a sender verdict at all? No addresses or
+      // content. If `authResults` is always false, senderAuthenticated is always null and spoofed mail is not flagged.
+      console.log(JSON.stringify({ msg: 'akili inbound', authResults: message.headers.has('authentication-results'),
+        senderAuthenticated: payload.senderAuthenticated }));
       const body = JSON.stringify(payload);
       const ts = Math.floor(Date.now() / 1000);
       const res = await fetch(env.AKILI_INBOUND_URL, {

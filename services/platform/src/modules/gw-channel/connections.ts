@@ -35,21 +35,40 @@ const Create = z.object({
   defaultQueueId: z.string().uuid().nullable().optional(),
   config: Settings.default({}),
   accessToken: z.string().min(20).max(1000).optional(), // WhatsApp only
+  wabaId: z.string().regex(/^\d{5,20}$/).optional(), // WhatsApp only: the WhatsApp Business Account that owns the number
 });
-const Update = Create.omit({ organizationId: true, kind: true }).partial().extend({ status: z.enum(['active', 'paused']).optional() });
+const Update = Create.omit({ organizationId: true, kind: true, wabaId: true }).partial().extend({ status: z.enum(['active', 'paused']).optional() });
 
 /** Meta phone_number_ids are numeric; anything else could steer the Graph API path. */
 const WA_NUMBER_ID = /^\d{5,20}$/;
 
-/** The tenant's own Meta token must be able to see the number: proof the tenant controls it. */
-async function verifyWhatsAppNumber(numberId: string, token: string) {
-  let ok = false;
+/**
+ * The tenant's own Meta token must list the number under the WhatsApp Business Account they named: proof the tenant
+ * controls it. Then the platform's Meta app is subscribed to that account, without which Meta sends its webhooks
+ * (incoming messages, delivery statuses) nowhere. Subscribing again is harmless, so a replaced token re-subscribes.
+ */
+async function linkWhatsAppNumber(numberId: string, wabaId: string, token: string) {
+  const graph = waEnv.graphUrl();
+  const headers = { authorization: `Bearer ${token}` };
+  let listed = false;
   try {
-    const res = await fetch(`${waEnv.graphUrl()}/${encodeURIComponent(numberId)}?fields=id`, {
-      headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
-    ok = res.ok && String(((await res.json().catch(() => ({}))) as { id?: unknown }).id ?? '') === numberId;
+    let url: string | undefined = `${graph}/${encodeURIComponent(wabaId)}/phone_numbers?fields=id&limit=100`;
+    for (let page = 0; url && !listed && page < 10; page++) {
+      const res: Response = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) break;
+      const j = (await res.json().catch(() => ({}))) as { data?: { id?: unknown }[]; paging?: { next?: string } };
+      listed = (j.data ?? []).some((n) => String(n.id ?? '') === numberId);
+      url = j.paging?.next?.startsWith(`${graph}/`) ? j.paging.next : undefined;
+    }
   } catch { /* unreachable counts as unverified */ }
-  if (!ok) throw unprocessable('whatsapp_unverified', 'Meta did not confirm that this access token can use that phone number id');
+  if (!listed) throw unprocessable('whatsapp_unverified', 'Meta did not confirm that this access token can use that phone number id in that WhatsApp Business Account');
+  let subscribed = false;
+  try {
+    const res = await fetch(`${graph}/${encodeURIComponent(wabaId)}/subscribed_apps`, { method: 'POST', headers, signal: AbortSignal.timeout(10_000) });
+    subscribed = res.ok && ((await res.json().catch(() => ({}))) as { success?: unknown }).success === true;
+  } catch { /* reported below */ }
+  if (!subscribed) throw unprocessable('whatsapp_subscribe_failed',
+    'Meta did not let AKILI receive messages for this WhatsApp Business Account. The access token needs the whatsapp_business_management permission.');
 }
 
 const domainOf = (address: string) => address.slice(address.lastIndexOf('@') + 1).toLowerCase();
@@ -71,12 +90,12 @@ async function checkEmailAddress(tx: Tx, tenantId: string, tenantSlug: string, a
 }
 
 /** Validates who may use an address before a connection is created or changed. */
-async function checkOwnership(tx: Tx, p: { tenantId: string; tenantSlug: string }, kind: string, address: string | null, cfg: { fromAddress?: string }, token?: string) {
+async function checkOwnership(tx: Tx, p: { tenantId: string; tenantSlug: string }, kind: string, address: string | null, cfg: { fromAddress?: string }, token?: string, wabaId?: string) {
   if (kind === 'email') {
     if (address) await checkEmailAddress(tx, p.tenantId, p.tenantSlug, address, 'inbound');
     if (cfg.fromAddress) await checkEmailAddress(tx, p.tenantId, p.tenantSlug, cfg.fromAddress, 'from');
   }
-  if (kind === 'whatsapp' && address && token) await verifyWhatsAppNumber(address, token);
+  if (kind === 'whatsapp' && address && token && wabaId) await linkWhatsAppNumber(address, wabaId, token);
 }
 
 export function connectionDto(r: any) {
@@ -115,14 +134,16 @@ export function registerConnections(app: FastifyInstance) {
     if (body.kind === 'whatsapp') {
       if (!WA_NUMBER_ID.test(body.address!.trim())) throw unprocessable('bad_address', 'A WhatsApp phone number id is digits only, as shown in Meta Business Manager');
       if (!body.accessToken) throw unprocessable('token_required', 'A WhatsApp connection needs your own Meta access token');
+      if (!body.wabaId) throw unprocessable('waba_required', 'A WhatsApp connection needs the WhatsApp Business Account id, as shown in Meta next to the phone number id');
     }
+    const cfg = body.kind === 'whatsapp' ? { ...body.config, wabaId: body.wabaId } : body.config;
     const row = await withTenant(ctx, async (tx) => {
-      await checkOwnership(tx, p, body.kind, body.kind === 'web_chat' ? null : body.address!.trim().toLowerCase(), body.config, body.accessToken);
+      await checkOwnership(tx, p, body.kind, body.kind === 'web_chat' ? null : body.address!.trim().toLowerCase(), body.config, body.accessToken, body.wabaId);
       const r = (await tx.query(
         `insert into app.channel_connection (tenant_id, organization_id, kind, name, address, public_key, default_queue_id, config, secret_ciphertext)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
         [ctx.tenantId, orgId, body.kind, body.name, body.kind === 'web_chat' ? null : body.address!.trim().toLowerCase(),
-          body.kind === 'web_chat' ? `wk_${randomBytes(12).toString('base64url')}` : null, body.defaultQueueId ?? null, body.config,
+          body.kind === 'web_chat' ? `wk_${randomBytes(12).toString('base64url')}` : null, body.defaultQueueId ?? null, cfg,
           body.accessToken ? sealSecret(JSON.stringify({ accessToken: body.accessToken })) : null])).rows[0];
       await audit(tx, ctx, { organizationId: orgId, action: 'channel.created', objectType: 'channel_connection', objectId: r.id,
         after: { kind: r.kind, name: r.name, address: r.address, credentials: !!body.accessToken } });
@@ -143,7 +164,11 @@ export function registerConnections(app: FastifyInstance) {
       if (body.address !== undefined && body.address.trim().toLowerCase() !== (before.address ?? '') && before.kind !== 'web_chat')
         throw unprocessable('address_fixed', 'The address of a connection cannot change. Add a new connection instead.');
       await checkOwnership(tx, p, before.kind, null, body.config ?? {}, undefined);
-      if (before.kind === 'whatsapp' && body.accessToken) await verifyWhatsAppNumber(before.address, body.accessToken);
+      if (before.kind === 'whatsapp' && body.accessToken) {
+        const wabaId = before.config?.wabaId as string | undefined;
+        if (!wabaId) throw unprocessable('waba_required', 'This number was connected without its WhatsApp Business Account id. Connect it again as a new connection.');
+        await linkWhatsAppNumber(before.address, wabaId, body.accessToken);
+      }
       const r = (await tx.query(
         `update app.channel_connection set name = coalesce($2, name), address = coalesce($3, address), default_queue_id = case when $4 then $5 else default_queue_id end,
            config = config || $6::jsonb, status = coalesce($7, status), secret_ciphertext = coalesce($8, secret_ciphertext) where id = $1 returning *`,

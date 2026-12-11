@@ -25,7 +25,7 @@ AKILI talks to Meta directly, with no BSP in between, so there is no per-message
 
 ### One-time platform setup
 
-1. **Create a Meta app** of type *Business* at developers.facebook.com, and add the *WhatsApp* product.
+1. **Create a Meta app** of type *Business* at developers.facebook.com, and add the *WhatsApp* product. Switch the app to **Live** mode (it needs a privacy policy URL): Meta does not send some webhooks to apps in Development mode.
 2. **Set the webhook:**
    - Go to *WhatsApp → Configuration → Webhook*.
    - Callback URL: `https://<your host>/v1/channels/whatsapp/webhook`
@@ -36,14 +36,15 @@ AKILI talks to Meta directly, with no BSP in between, so there is no per-message
 ### Per customer (one WhatsApp number)
 
 1. **Register the number in Meta.** The customer's business does this inside the Meta app, under *WhatsApp → API Setup*. It needs business verification and display-name approval, which can take days.
-2. **Create a token.** Create a *System User* in the customer's Business Manager, give it the WhatsApp asset, and generate a permanent access token with `whatsapp_business_messaging`.
+2. **Create a token.** Create a *System User* in the customer's Business Manager, give it the WhatsApp asset, and generate a permanent access token with both `whatsapp_business_messaging` and `whatsapp_business_management`. The second lets AKILI check the number and subscribe to its account.
+   Note the **WhatsApp Business Account ID** shown in *API Setup* next to the phone number ID.
 3. **Create the connection in AKILI**, as an admin:
 
    ```http
    POST /v1/channels
    { "organizationId": "<end-client org id>", "kind": "whatsapp", "name": "Baobab WhatsApp",
-     "address": "<phone_number_id from API Setup>", "defaultQueueId": "<queue id>",
-     "accessToken": "<system user token>",
+     "address": "<phone_number_id from API Setup>", "wabaId": "<WhatsApp Business Account ID from API Setup>",
+     "defaultQueueId": "<queue id>", "accessToken": "<system user token>",
      "config": { "aiAgentId": "<optional AI agent id>",
                  "templates": [{ "name": "order_update", "language": "en", "body": "Hi {{1}}, your order {{2}} is on its way.", "status": "approved" }] } }
    ```
@@ -53,7 +54,9 @@ AKILI talks to Meta directly, with no BSP in between, so there is no per-message
    Checks that stop one customer acting on another's number:
    - The `address` is the numeric phone_number_id. Anything else is refused.
    - Every number needs its own `accessToken`. There is no shared platform token.
-   - AKILI asks Meta whether that token can see that number, and refuses the connection (`whatsapp_unverified`) if it cannot. A replacement token is checked the same way.
+   - AKILI asks Meta whether that token lists that number under that WhatsApp Business Account, and refuses the connection (`whatsapp_unverified`) if it does not. A replacement token is checked the same way.
+   - AKILI then subscribes its Meta app to the customer's WhatsApp Business Account (`POST /<WABA_ID>/subscribed_apps`). Without this Meta sends the customer's incoming messages nowhere. If Meta refuses (`whatsapp_subscribe_failed`), the token is missing `whatsapp_business_management`.
+   - `wabaId` is set once, at creation. A number connected without it must be connected again.
    - The address of an existing connection cannot be changed. Connect a different number as a new connection.
 4. **Add the templates.** List each template Meta approved under `config.templates`. The Agent Desktop offers only approved templates once the 24-hour window has closed, and the server refuses to send any other template.
 
@@ -103,14 +106,16 @@ AKILI talks to Meta directly, with no BSP in between, so there is no per-message
 
 Set `SMTP_URL`, for example:
 
-- **Amazon SES**, about $0.10 per 1,000 emails: `smtps://<SMTP user>:<SMTP password>@email-smtp.af-south-1.amazonaws.com:465`
+- **Amazon SES**, about $0.10 per 1,000 emails: `smtp://<SMTP user>:<SMTP password>@email-smtp.af-south-1.amazonaws.com:587`
 - **Brevo**, free up to 300 emails a day: `smtp://<login>:<key>@smtp-relay.brevo.com:587`
+
+Use port 587. Hetzner blocks outgoing ports 25 and 465 on new cloud servers, as do many other hosts.
 
 **Sender address:**
 
 - The From address is `config.fromAddress`, or the connection address if that isn't set.
 - Both must be on a domain verified for the tenant, or on your own inbound domain under its slug.
-- Your SMTP provider must also have that domain verified: SPF and DKIM records, and with SES a verified identity.
+- Your SMTP provider must also have that domain verified: SPF and DKIM records, and with SES a verified identity. That includes your own inbound domain (`EMAIL_INBOUND_DOMAIN`) if tenants send from it. A domain has only one SPF record: when it also uses Cloudflare Email Routing, merge both `include:`s into that one record.
 - If the customer cannot change their DNS, use an address on your own inbound domain under the tenant's slug (for example `nyota-support@in.example.com`). Replies still arrive, because the Worker routes them.
 
 **What goes out:**
