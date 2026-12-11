@@ -18,7 +18,7 @@ const apps = { agent: 'web-agent', supervisor: 'web-supervisor', admin: 'web-adm
 for (const [slot, pkg] of Object.entries(apps)) {
   const src = join(root, 'apps', pkg, 'dist');
   if (!existsSync(src)) {
-    console.warn(`! ${pkg} has no build (run pnpm build) — skipped`);
+    console.warn(`! ${pkg} has no build (run pnpm build:demo) — skipped`);
     continue;
   }
   cpSync(src, join(out, slot), { recursive: true });

@@ -2,7 +2,7 @@
   "name": "akili",
   "private": true,
   "version": "0.1.0",
-  "description": "AKILI \u2014 hybrid contact-centre platform. Front-end demo build (mock data, no backend).",
+  "description": "AKILI — hybrid contact-centre platform: the lean single deployable and its front ends.",
   "packageManager": "pnpm@10.28.0",
   "engines": {
     "node": ">=22"
@@ -14,9 +14,10 @@
     "dev:admin": "pnpm --filter @akili/web-admin dev",
     "dev:widget": "pnpm --filter @akili/widget-web dev",
     "build": "turbo run build",
+    "build:demo": "turbo run build:demo",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test --concurrency=1",
-    "demo": "pnpm build && node tools/assemble-demo.mjs && node tools/serve-demo.mjs",
+    "demo": "pnpm build:demo && node tools/assemble-demo.mjs && node tools/serve-demo.mjs",
     "demo:assemble": "node tools/assemble-demo.mjs",
     "demo:serve": "node tools/serve-demo.mjs"
   },

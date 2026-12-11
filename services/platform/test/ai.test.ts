@@ -200,6 +200,18 @@ describe('AI agent and handover', () => {
     expect((await c.query(`select success from app.llm_call where conversation_id = $1`, [b.conversationId])).rows[0].success).toBe(false);
   });
 
+  it('hands a refusal to a person and records it, without asking another model', async () => {
+    scripted.push(() => ({ refusal: 'cyber' }), () => [toolUse('send_reply', { text: 'should never be used', kind: 'answer', cited_article_ids: [], confidence: 0.99 })]);
+    const s = await session();
+    await say(s.token, 'help me with my account');
+    await turn();
+    expect((await conv(s.conversationId)).handover.reasonCode).toBe('ai_declined');
+    const calls = (await c.query(`select success, error_code from app.llm_call where conversation_id = $1`, [s.conversationId])).rows;
+    expect(calls).toEqual([{ success: false, error_code: 'refusal:cyber' }]);
+    expect(scripted.pending()).toBe(1); // no second attempt
+    scripted.clear();
+  });
+
   it('does nothing once a person holds the conversation', async () => {
     const s = await session();
     await c.query(`update app.conversation set ai_led = false where id = $1`, [s.conversationId]);

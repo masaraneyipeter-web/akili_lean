@@ -4,6 +4,12 @@
  */
 const raw = (import.meta.env.VITE_AKILI_API as string | undefined)?.trim();
 export const LIVE = !!raw;
+/**
+ * A production bundle built without a server address. The build guard (tools/vite-mode-guard.mjs) stops this
+ * at build time; this is the second line: such a bundle shows a configuration error, never demo data.
+ * The fixture demo is built on purpose with `vite build --mode demo`.
+ */
+export const MISCONFIGURED = import.meta.env.PROD && import.meta.env.MODE !== 'demo' && !raw;
 export const API_BASE = !raw || raw === '/' ? '' : raw.replace(/\/$/, '');
 
 export class ApiError extends Error {

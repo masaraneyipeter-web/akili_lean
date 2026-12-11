@@ -29,6 +29,8 @@ export interface LlmRequest {
 export interface LlmResponse {
   content: Block[];
   stopReason: string | null;
+  /** On a refusal: the policy category the provider gave, or null when it named none. */
+  refusalCategory?: string | null;
   model: string;
   usage: { input: number; output: number; cacheRead: number; cacheWrite: number };
 }
@@ -62,14 +64,20 @@ export function modelFor(route: string) {
 // ── Providers ──────────────────────────────────────────────────────────────────────────────────────
 class AnthropicProvider implements Provider {
   name = 'anthropic';
-  private client = new Anthropic(); // credentials from ANTHROPIC_API_KEY (the host's secret file)
+  /**
+   * Retries are for failures only: connection errors, timeouts, 408/409/429 and 5xx, with backoff (the SDK's own
+   * policy). A refusal is a successful answer (HTTP 200, stop_reason "refusal"), so it is never retried, and no
+   * other model is asked: the conversation goes to a person (svc-ai-orchestrator) and the refusal is recorded.
+   * Credentials come from ANTHROPIC_API_KEY (the host's secret file).
+   */
+  private client = new Anthropic({
+    maxRetries: Number(process.env.AKILI_LLM_MAX_RETRIES || 2),
+    timeout: Number(process.env.AKILI_LLM_TIMEOUT_MS || 60_000), // a customer is waiting: never the SDK's 10 minutes
+  });
   async complete(model: string, req: LlmRequest): Promise<LlmResponse> {
-    // Server-side refusal fallback where the model supports it (not Haiku).
-    const fallback = /^claude-(opus|sonnet|fable)-/.test(model);
     const res = await this.client.beta.messages.create({
       model,
       max_tokens: req.maxTokens ?? 4000,
-      ...(fallback ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
       output_config: { effort: (process.env.AKILI_LLM_EFFORT as 'low' | 'medium' | 'high' | undefined) ?? 'low' },
       // The system prompt and tools are identical across a conversation's turns: cache that prefix.
       system: [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }],
@@ -78,13 +86,14 @@ class AnthropicProvider implements Provider {
     });
     return {
       content: res.content, stopReason: res.stop_reason, model: res.model,
+      refusalCategory: res.stop_reason === 'refusal' ? (res.stop_details?.category ?? null) : undefined,
       usage: { input: res.usage.input_tokens, output: res.usage.output_tokens, cacheRead: res.usage.cache_read_input_tokens ?? 0, cacheWrite: res.usage.cache_creation_input_tokens ?? 0 },
     };
   }
 }
 
 /** Deterministic provider for tests and offline demos: each call takes the next scripted step. */
-type Step = (req: LlmRequest) => Block[] | Promise<Block[]>;
+type Step = (req: LlmRequest) => Block[] | { refusal: string | null } | Promise<Block[] | { refusal: string | null }>;
 const script: Step[] = [];
 export const scripted = {
   push: (...steps: Step[]) => script.push(...steps),
@@ -96,7 +105,9 @@ class ScriptedProvider implements Provider {
   async complete(model: string, req: LlmRequest): Promise<LlmResponse> {
     const step = script.shift();
     if (!step) throw new Error('scripted provider: no step queued');
-    const content = await step(req);
+    const out = await step(req);
+    if (!Array.isArray(out)) return { content: [], stopReason: 'refusal', refusalCategory: out.refusal, model, usage: { input: 100, output: 0, cacheRead: 0, cacheWrite: 0 } };
+    const content = out;
     return { content, stopReason: content.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn', model, usage: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0 } };
   }
 }
@@ -131,6 +142,14 @@ export async function complete(req: LlmRequest, budgetUsd: number, log?: Fastify
       r.usage?.input ?? 0, r.usage?.output ?? 0, r.usage?.cacheRead ?? 0, Date.now() - started, r.usage ? costUsd(r.model, r.usage) : 0, r.ok, r.error ?? null]));
   try {
     const res = await p.complete(model, req);
+    if (res.stopReason === 'refusal') {
+      // Recorded and logged (category only, never content); the caller hands the conversation to a person.
+      const category = res.refusalCategory ?? 'uncategorised';
+      await record({ model: res.model, usage: res.usage, ok: false, error: `refusal:${category}` });
+      log?.warn({ tenant_id: req.ctx.tenantId, organization_id: req.organizationId, trace_id: req.ctx.traceId, conversation_id: req.conversationId ?? null,
+        model: res.model, refusal_category: category, purpose: req.purpose }, 'llm refused');
+      return res;
+    }
     await record({ model: res.model, usage: res.usage, ok: true });
     return res;
   } catch (e) {

@@ -64,11 +64,13 @@ Start an app in live mode against it (Vite proxies `/v1` to port 4000):
 VITE_AKILI_API=/ pnpm dev:agent
 ```
 
-`pnpm dev:supervisor` and `pnpm dev:admin` work the same way. Without `VITE_AKILI_API` they run in demo mode.
+`pnpm dev:supervisor` and `pnpm dev:admin` work the same way. Without `VITE_AKILI_API` the dev server runs in demo mode.
+
+A production build never falls back to demo data: `pnpm build` stops with an error unless `VITE_AKILI_API` is set (`VITE_AKILI_API=/ pnpm build` when the platform is on the same domain, as in `infra/docker/web.Dockerfile`). The fixture demo has its own build, `pnpm build:demo`.
 
 ## The front-end demo
 
-The full demo builds every app, assembles them under one origin, and serves them at http://localhost:4300:
+The full demo builds every app in demo mode (`pnpm build:demo`), assembles them under one origin, and serves them at http://localhost:4300:
 
 ```bash
 pnpm demo

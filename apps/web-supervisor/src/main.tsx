@@ -1,4 +1,4 @@
-import { LIVE, setUnauthorizedHandler, SignIn } from '@akili/client';
+import { LIVE, MISCONFIGURED, setUnauthorizedHandler, SignIn } from '@akili/client';
 import { applyInitialTheme, Toaster, TooltipProvider } from '@akili/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
@@ -27,6 +27,7 @@ function Boot() {
         else { setError(e.message ?? 'Could not load the floor'); setPhase('error'); }
       });
   }, []);
+  if (MISCONFIGURED) return <p className="grid min-h-dvh place-items-center p-6 text-center text-sm text-critical" role="alert">This build has no server address (VITE_AKILI_API), so it cannot start. Rebuild it with the platform address.</p>;
   if (phase === 'signin') return <SignIn app="the Supervisor" onSignedIn={() => location.reload()} />;
   if (phase === 'loading') return <p className="grid min-h-dvh place-items-center text-sm text-muted" role="status">Loading the floor…</p>;
   if (phase === 'error') return <p className="grid min-h-dvh place-items-center text-sm text-critical" role="alert">{error}</p>;

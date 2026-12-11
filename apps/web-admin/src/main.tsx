@@ -1,4 +1,4 @@
-import { LIVE, setUnauthorizedHandler, SignIn } from '@akili/client';
+import { LIVE, MISCONFIGURED, setUnauthorizedHandler, SignIn } from '@akili/client';
 import { TooltipProvider, applyInitialTheme } from '@akili/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
@@ -29,6 +29,7 @@ function Boot() {
         }
       });
   }, []);
+  if (MISCONFIGURED) return <p className="grid min-h-dvh place-items-center p-6 text-center text-sm text-critical" role="alert">This build has no server address (VITE_AKILI_API), so it cannot start. Rebuild it with the platform address.</p>;
   if (phase === 'signin') return <SignIn app="the Admin Console" onSignedIn={() => location.reload()} />;
   if (phase === 'loading')
     return (

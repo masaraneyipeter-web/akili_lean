@@ -9,6 +9,15 @@
         "dist/**"
       ]
     },
+    "build:demo": {
+      "dependsOn": [
+        "^build:demo"
+      ],
+      "outputs": [
+        "dist/**",
+        "dist-widget/**"
+      ]
+    },
     "typecheck": {
       "dependsOn": [
         "^typecheck"
