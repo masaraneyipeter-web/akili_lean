@@ -1,17 +1,29 @@
 /**
  * Cloudflare Turnstile: a chat widget visitor proves they are a person before a conversation (and AI spend) starts.
- * On when TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are both set. The token is checked once, server-side, with
- * Cloudflare's siteverify endpoint; it is never logged.
+ * On when at least one Turnstile widget is configured (TURNSTILE_WIDGETS, or TURNSTILE_SITE_KEY + TURNSTILE_SECRET_KEY).
+ * Each customer uses one widget: the one the operator assigned it, otherwise the default. The token is checked once,
+ * server-side, with Cloudflare's siteverify endpoint, using that widget's secret; it is never logged.
  */
-import { config } from '../../lib/config';
+import { config, type TurnstileWidget } from '../../lib/config';
 
 export type HumanCheck = 'ok' | 'invalid' | 'unavailable';
-export interface HumanCheckInput { token: string; ip: string; idempotencyKey: string; allowedHosts: string[] }
+export interface HumanCheckInput { token: string; ip: string; idempotencyKey: string; allowedHosts: string[]; secret: string }
 type Verifier = (i: HumanCheckInput) => Promise<HumanCheck>;
 
 const SITEVERIFY = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 
-export const humanCheckEnabled = () => !!(config.turnstileSiteKey() && config.turnstileSecret());
+/**
+ * The widget a customer's chat uses: its assigned one, otherwise "default", otherwise the first configured.
+ * `missing` is true when the assigned widget is no longer configured (the default is used instead).
+ * Null when no widget is configured: no bot check.
+ */
+export function widgetFor(assigned: string | null | undefined): { widget: TurnstileWidget; missing: boolean } | null {
+  const all = config.turnstileWidgets();
+  if (!all.length) return null;
+  const mine = assigned ? all.find((w) => w.name === assigned) : undefined;
+  if (mine) return { widget: mine, missing: false };
+  return { widget: all.find((w) => w.name === 'default') ?? all[0], missing: !!assigned };
+}
 
 async function cloudflare(i: HumanCheckInput): Promise<HumanCheck> {
   let res: Response;
@@ -19,7 +31,7 @@ async function cloudflare(i: HumanCheckInput): Promise<HumanCheck> {
     res = await fetch(SITEVERIFY, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ secret: config.turnstileSecret(), response: i.token, remoteip: i.ip, idempotency_key: i.idempotencyKey }),
+      body: JSON.stringify({ secret: i.secret, response: i.token, remoteip: i.ip, idempotency_key: i.idempotencyKey }),
       signal: AbortSignal.timeout(5000),
     });
   } catch {

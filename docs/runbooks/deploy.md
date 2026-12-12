@@ -116,8 +116,14 @@ Then the customer's admin, in the Admin Console (`https://<domain>/admin/`):
 
 **Before they paste the snippet, you (the operator) add their website to Turnstile**, or no chat can start on it:
 
-1. In Cloudflare, open *Turnstile*, then the AKILI widget, then *Settings*.
-2. Under *Hostnames*, add each hostname that will carry the chat, exactly as visitors see it (for example both `acme.example` and `www.acme.example` if the chat is on both). Save. The free plan allows 10 hostnames per widget.
+1. Pick the widget. `docker compose --env-file .env run --rm migrate node dist/set-human-check-widget.js --list` shows which customers use which widget. In Cloudflare, open *Turnstile*, then that widget, then *Settings*. If its 10 hostnames (the free plan's limit) are used up, add a new widget (see [channels.md](channels.md) → *More than 10 hostnames*) and assign the customer to it:
+
+   ```bash
+   docker compose --env-file .env run --rm migrate node dist/set-human-check-widget.js --slug acme --widget w2
+   ```
+
+   A customer with no assignment uses the `default` widget. The change applies to the customer's next chat; no restart.
+2. Under *Hostnames*, add each hostname that will carry the chat, exactly as visitors see it (for example both `acme.example` and `www.acme.example` if the chat is on both). Save.
 3. Check that the customer's allowed domains in the Admin Console list the same sites.
 4. If their site sends a Content-Security-Policy, ask them to allow `https://challenges.cloudflare.com` in `script-src` and `frame-src`.
 5. Open their site and start a test chat. If the chat panel asks the visitor to reload, the hostname is missing from Turnstile.

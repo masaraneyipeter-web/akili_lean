@@ -6,10 +6,33 @@ This runbook covers connecting a customer's WhatsApp number and support email ad
 
 The chat widget asks Cloudflare Turnstile whether a visitor is a person before a chat starts, so a script cannot open chats in bulk and spend a customer's AI budget. Most visitors never see it; a few get a one-click check above the chat panel.
 
-1. In Cloudflare, go to *Turnstile → Add widget*, mode **Managed**. Add every customer website hostname that will carry the widget (for example `shop.acme.example`). The free plan allows up to 10 hostnames per widget; create a second widget, and a second platform, only if you outgrow that.
-2. Put the two keys in the host's `.env` as `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`, then `docker compose --env-file .env up -d platform`. Without them the platform logs a warning at start and the widget runs with no bot check.
-3. When you onboard a customer, add their website hostname to the Turnstile widget. In the Admin Console, set the widget's **allowed domains** to the same sites: a token solved on any other site is refused.
+1. In Cloudflare, go to *Turnstile → Add widget*, mode **Managed**. Add every customer website hostname that will carry the widget (for example `shop.acme.example`). The free plan allows up to 10 hostnames per widget; see *More than 10 hostnames* below when you outgrow that.
+2. Put the two keys in the host's `.env` as `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`, then `docker compose --env-file .env up -d platform`. This is the widget named `default`. Without any widget the platform logs a warning at start and the widget runs with no bot check.
+3. When you onboard a customer, add their website hostname to their Turnstile widget (the `default` one unless you assigned another). In the Admin Console, set the widget's **allowed domains** to the same sites: a token solved on any other site is refused.
 4. If the customer's website sends a Content-Security-Policy, it must allow `https://challenges.cloudflare.com` in `script-src` and `frame-src`.
+
+### More than 10 hostnames
+
+One platform can use any number of Turnstile widgets, and each customer (tenant) uses one of them. Several customers can share a widget while it has room.
+
+1. In Cloudflare, add another widget (mode **Managed**), for example named `AKILI w2`.
+2. Add it to `TURNSTILE_WIDGETS` in the host's `.env`, as `name=<site key>:<secret key>`, comma-separated for more:
+
+   ```
+   TURNSTILE_WIDGETS=w2=0x4AAA...:0x4AAA...,w3=0x4AAA...:0x4AAA...
+   ```
+
+   Names are lowercase letters, digits and `-`. `default` is taken by the `TURNSTILE_SITE_KEY` pair, if set. A malformed entry stops the platform at start, so a typo cannot quietly switch the bot check off. Then `docker compose --env-file .env up -d platform`; the start log lists the widget names.
+3. Assign customers to it, and add their hostnames to that widget in Cloudflare:
+
+   ```bash
+   docker compose --env-file .env run --rm migrate node dist/set-human-check-widget.js --slug acme --widget w2
+   docker compose --env-file .env run --rm migrate node dist/set-human-check-widget.js --list
+   ```
+
+   `--widget default` moves a customer back to the default widget. The command refuses a name that is not configured. A move applies to the customer's next chat, so add their hostnames to the new widget before you move them.
+
+If a customer's assigned widget is later removed from `.env`, their chats use the default widget and the platform logs `turnstile widget assigned to this customer is not configured`. Their visitors can only pass the check if their hostnames are on the default widget, so assign them again.
 
 How it behaves:
 - No token, or a token Cloudflare rejects: the chat does not start (`human_check_required` / `human_check_failed`). The visitor's message is kept in the widget and they are asked to reload.

@@ -13,7 +13,7 @@ import { resolveCustomer, type IdentityKind } from '../svc-customer';
 import { realtime } from '../svc-realtime';
 import { redactCardNumbers } from '../svc-guardrail';
 import { enqueueWork } from '../svc-routing';
-import { humanCheckEnabled, verifyHuman } from './turnstile';
+import { verifyHuman, widgetFor } from './turnstile';
 
 /**
  * gw-channel: the canonical message envelope for every digital channel (Part 0 §0.5, D3).
@@ -72,7 +72,9 @@ export async function ingestInbound(tx: Tx, ctx: TenantContext, env: InboundEnve
 
 // ── Web chat ────────────────────────────────────────────────────────────────────────────────────────
 
-interface WidgetConn { connectionId: string; tenantId: string; organizationId: string; defaultQueueId: string | null; config: any }
+interface WidgetConn { connectionId: string; tenantId: string; organizationId: string; defaultQueueId: string | null; config: any;
+  /** The Turnstile widget the operator assigned this customer, if any. */
+  humanCheckWidget: string | null }
 
 /**
  * Ceilings per widget, across every visitor: generous for a real website (5 small customers), but they bound what a
@@ -85,7 +87,8 @@ async function resolveKey(key: string): Promise<WidgetConn> {
   const { rows } = await systemQuery(`select * from platform.resolve_widget_key($1)`, [key]);
   const r = rows[0];
   if (!r) throw notFound('Chat widget');
-  return { connectionId: r.connection_id, tenantId: r.tenant_id, organizationId: r.organization_id, defaultQueueId: r.default_queue_id, config: r.config ?? {} };
+  return { connectionId: r.connection_id, tenantId: r.tenant_id, organizationId: r.organization_id, defaultQueueId: r.default_queue_id, config: r.config ?? {},
+    humanCheckWidget: r.human_check_widget ?? null };
 }
 
 function checkOrigin(req: FastifyRequest, w: WidgetConn) {
@@ -93,6 +96,14 @@ function checkOrigin(req: FastifyRequest, w: WidgetConn) {
   const origin = req.headers.origin;
   // Browsers always send Origin on these cross-site calls, so once a customer lists its sites, a call without one is refused too.
   if (allowed.length && (!origin || !allowed.includes(origin))) throw forbidden('This site is not allowed to use this chat widget');
+}
+
+/** The customer's Turnstile widget, or null when the platform has none (no bot check). */
+function humanCheck(req: FastifyRequest, w: WidgetConn) {
+  const r = widgetFor(w.humanCheckWidget);
+  if (r?.missing) req.log.warn({ tenant_id: w.tenantId, organization_id: w.organizationId, widget: w.humanCheckWidget },
+    'turnstile widget assigned to this customer is not configured: using the default widget');
+  return r?.widget ?? null;
 }
 
 /** Visitor token: v1.<widget key>.<conversation id>.<hmac>. Grants one conversation, nothing else. */
@@ -138,7 +149,7 @@ export function registerChannel(app: FastifyInstance) {
     const c = w.config;
     return { brandName: c.brandName ?? 'Support', accent: c.accent ?? '#0b6e64', greeting: c.greeting ?? 'Hi! How can we help today?',
       aiEnabled: !!c.aiAgentId, languages: c.languages ?? ['en'], quickReplies: c.quickReplies ?? [],
-      humanCheckSiteKey: humanCheckEnabled() ? config.turnstileSiteKey() : null };
+      humanCheckSiteKey: humanCheck(req, w)?.siteKey ?? null };
   });
 
   /** Starts (or resumes) a chat. A returning visitor with an open conversation gets the same one back. */
@@ -153,10 +164,11 @@ export function registerChannel(app: FastifyInstance) {
     // Turnstile: a token that fails is refused. If Cloudflare cannot be reached, the chat still opens, but with
     // people only (no AI), so an outage there neither locks customers out nor opens the AI budget to scripts.
     let aiAllowed = true;
-    if (humanCheckEnabled()) {
+    const hc = humanCheck(req, w);
+    if (hc) {
       if (!body.humanToken) throw forbidden('Please confirm you are a person to start a chat', 'human_check_required');
       const allowedHosts = ((w.config.allowedOrigins ?? []) as string[]).map((o) => { try { return new URL(o).hostname; } catch { return ''; } }).filter(Boolean);
-      const check = await verifyHuman({ token: body.humanToken, ip: req.ip, idempotencyKey: randomUUID(), allowedHosts });
+      const check = await verifyHuman({ token: body.humanToken, ip: req.ip, idempotencyKey: randomUUID(), allowedHosts, secret: hc.secret });
       if (check === 'invalid') throw forbidden('We could not confirm you are a person. Please try again.', 'human_check_failed');
       if (check === 'unavailable') {
         aiAllowed = false;
