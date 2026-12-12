@@ -32,6 +32,38 @@ AKILI talks to Meta directly, with no BSP in between, so there is no per-message
    - Verify token: any long random string. Put the same value in `WHATSAPP_VERIFY_TOKEN` on the server.
    - Subscribe to the `messages` field.
 3. **Set `WHATSAPP_APP_SECRET`** on the server to the app's secret, from *App settings → Basic*. Every delivery is checked against it, and an unsigned or wrongly signed delivery gets 403.
+4. **Get the app approved to act for other businesses** (below). Do this before the first customer: until it is done, Meta refuses calls on any WhatsApp account your own business does not own.
+
+### Meta approval: business verification, App Review, access verification
+
+AKILI uses its Meta app with tokens from the customers' businesses, on WhatsApp Business Accounts (WABAs) your business does not own. Meta treats that as a **Tech Provider**. Its rules (checked December 2026):
+
+- Standard access, which every Business app gets automatically, works only for your own business and for people with a role on the app. It is for testing.
+- To reach a customer's WABA, the app needs **Advanced access** to `whatsapp_business_messaging` and `whatsapp_business_management`, granted through **App Review**. Without it, calls on a customer's WABA fail with Meta error `200`. In AKILI that shows up as `whatsapp_unverified` or `whatsapp_subscribe_failed` when a connection is created.
+- Requesting Advanced access to `whatsapp_business_management` also starts **access verification**. Until your business passes it, those calls fail with Meta error `100`.
+
+Do the steps in this order, in the App Dashboard under *Use cases → Customize* (the WhatsApp use case) → *Tech Provider onboarding*:
+
+1. **Business verification.** Connect the app to your verified business portfolio, or verify it there: legal name, address, phone, email and website, with documents if Meta cannot find the business. App Review cannot start until this is done. If the business is already verified and linked, the step shows as complete.
+2. **App settings.** Fill in the app icon, privacy policy URL and app category under *App settings → Basic*. The same privacy policy URL lets the app go Live (setup step 1).
+3. **Record two screen recordings**, one per permission. Meta refuses a submission that shows both permissions in one video, or that uses screenshots instead of video:
+   - `whatsapp_business_messaging`: a message sent from AKILI (an agent reply in the Agent Desktop) arriving in the WhatsApp mobile or web app. Meta also accepts a recording of the cURL request in *WhatsApp → API Setup* sending to a test number.
+   - `whatsapp_business_management`: creating a message template. AKILI does not create templates itself (customers create them in WhatsApp Manager and list them in `config.templates`), so record WhatsApp Manager creating one, which Meta accepts.
+4. **Write a description for each permission.** A video without a description, or a description without a video, is refused. Suggested wording:
+   - `whatsapp_business_messaging`: "AKILI is a customer-service platform. Our business customers connect their WhatsApp number, and their human agents and AI assistant answer the messages their own customers send, and send approved template messages after the 24-hour window. We use this permission to send and receive those messages and delivery statuses for our customers' numbers."
+   - `whatsapp_business_management`: "When a customer connects a number, we use this permission to confirm the number belongs to that customer's WhatsApp Business Account, and to subscribe our app to that account's webhooks so incoming messages reach the customer's agents."
+5. **Request Advanced access** for exactly those two permissions, then press **Begin App Review** (or *Submit*). A submission left in draft is never reviewed. Request nothing else: asking for permissions the app does not use is the most common reason for refusal.
+6. **Access verification.** When you request Advanced access, Meta emails your business admins a form, also under *App Dashboard → Basics → Verifications → Access verification*. A business admin says what kind of business AKILI is and how it uses other businesses' WhatsApp data to provide a service to them. A decision takes about five days.
+
+Timing: App Review takes about a day on average once submitted; access verification about five days. Allow a week or two in total, and start before you need the first customer live.
+
+Until all of this is approved, you can still test with your own business's WABA and with people who have a role on the app.
+
+After approval:
+
+- Approval can lapse. Access verification is lost if the app is disconnected from your business portfolio or the portfolio is restricted, and comes back once that is fixed. Do not move the app to another portfolio.
+- Each customer still needs **their own** business verification and display-name approval for their number, and their own payment method in WhatsApp Manager: as a Tech Provider you have no Meta credit line, so Meta bills each customer directly for template messages.
+- Meta's recommended way for customers to connect is **Embedded Signup**, which gives the token from a sign-in popup instead of a System User. AKILI does not offer it yet; the manual steps below work with the same approval.
 
 ### Per customer (one WhatsApp number)
 

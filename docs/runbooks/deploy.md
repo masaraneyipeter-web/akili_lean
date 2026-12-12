@@ -25,7 +25,7 @@ The fixed cost is about **€8–12 a month** before AI and messaging usage.
 - An Anthropic API key. Without one, the AI stays off and every conversation goes to people.
 - An SMTP account (SES or Brevo) for email replies and invitations.
 - A Cloudflare R2 bucket and an API token that can write to it.
-- For WhatsApp, a Meta app. See [channels.md](channels.md).
+- For WhatsApp, a Meta app that has passed business verification, App Review and access verification (allow one to two weeks). See [channels.md](channels.md).
 
 ## First install
 
