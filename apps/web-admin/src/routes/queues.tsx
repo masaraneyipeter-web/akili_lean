@@ -8,6 +8,7 @@ import { KV, LockNote, OrgTag, fmtSeconds } from '../components/bits';
 import { ChoiceCards, FormRow, NumberInput, Section, SwitchRow, TextRow, ToggleChip } from '../components/form';
 import { Page } from '../components/page';
 import { VersionBar, VersionCell, useVersioned } from '../components/versioning';
+import { LIVE, SHOW_UNBUILT, newId } from '../lib/live';
 import { useAdmin, useScope } from '../store';
 
 const CHANNELS: Channel[] = ['web_chat', 'whatsapp', 'email'];
@@ -138,7 +139,7 @@ function CreateQueueDialog({ open, onOpenChange }: { open: boolean; onOpenChange
   const scope = useAdmin((s) => s.orgScope);
   const navigate = useNavigate();
   const [name, setName] = useState('');
-  const [org, setOrg] = useState(scope === 'all' ? 'org_nyota' : scope);
+  const [org, setOrg] = useState(scope === 'all' ? (LIVE ? orgs[0]?.id ?? '' : 'org_nyota') : scope);
   const nameId = useId();
   const orgId = useId();
   return (
@@ -148,12 +149,12 @@ function CreateQueueDialog({ open, onOpenChange }: { open: boolean; onOpenChange
           onSubmit={(e) => {
             e.preventDefault();
             if (!name.trim()) return;
-            const id = `q_${Date.now().toString(36)}`;
+            const id = newId('q');
             const o = orgs.find((x) => x.id === org)!;
             const q: Omit<QueueConfig, 'meta'> = {
               id, name: `${o.short} · ${name.trim()}`, organizationId: org, description: '', channels: ['web_chat'], skills: [], languages: ['en'], strategy: 'longest_idle', priorityRules: [], overflow: [],
               concurrency: { web_chat: 0.25, whatsapp: 0.25, email: 0.15 }, maxConcurrentItems: 3, offerTimeoutSec: 20, wrapUpSec: 60, dispositionRequired: true, aiFirst: true,
-              slaPolicyId: sla.find((p) => p.organizationId === org)?.id ?? sla[0].id, calendarId: cals.find((c) => c.organizationId === org)?.id ?? cals[0].id, serviceLevel: { pct: 80, withinSec: 60 },
+              slaPolicyId: sla.find((p) => p.organizationId === org)?.id ?? sla[0]?.id ?? '', calendarId: cals.find((c) => c.organizationId === org)?.id ?? cals[0]?.id ?? '', serviceLevel: { pct: 80, withinSec: 60 },
             };
             create('queues', q);
             onOpenChange(false);
@@ -201,6 +202,8 @@ export function QueueEditorPage() {
   const sla = useAdmin((s) => s.slaPolicies);
   const cals = useAdmin((s) => s.calendars);
   const queues = useAdmin((s) => s.queues);
+  const activeAgents = useAdmin((s) => s.users.filter((u) => u.roleId === 'role_agent' && u.status === 'active').length);
+  const anyAgent = LIVE ? activeAgents : 51;
   if (!form || !entity) {
     return (
       <Page title="Queue not found">
@@ -216,7 +219,7 @@ export function QueueEditorPage() {
 
   // Live preview: eligible agents at each overflow step (approximation from skill distribution)
   const eligibleFor = (reqs: { skillId: string; minProficiency: number }[]) =>
-    reqs.length === 0 ? 51 : Math.min(...reqs.map((r) => skills.find((s) => s.id === r.skillId)?.distribution.slice(r.minProficiency - 1).reduce((a, b) => a + b, 0) ?? 0));
+    reqs.length === 0 ? anyAgent : Math.min(...reqs.map((r) => skills.find((s) => s.id === r.skillId)?.distribution.slice(r.minProficiency - 1).reduce((a, b) => a + b, 0) ?? 0));
   let reqs = q.skills;
   const ladder = [{ label: 'On arrival', reqs, sec: 0, eligible: eligibleFor(reqs), extra: '' }];
   for (const st of [...q.overflow].sort((a, b) => a.afterSec - b.afterSec)) {
@@ -247,9 +250,11 @@ export function QueueEditorPage() {
         <div className="space-y-4">
           <Section title="General" icon={<Inbox />}>
             <TextRow label="Name" value={q.name} onChange={(v) => patch({ name: v })} />
-            <FormRow label="Description" htmlFor="q-desc">
+            {SHOW_UNBUILT && (
+              <FormRow label="Description" htmlFor="q-desc">
               <Textarea id="q-desc" rows={2} value={q.description} onChange={(e) => patch({ description: e.target.value })} className="max-w-xl" />
             </FormRow>
+            )}
             <FormRow label="Channels" hint="Work items from these channels can be enqueued here.">
               <div className="flex flex-wrap gap-2">
                 {CHANNELS.map((c) => (
@@ -324,7 +329,8 @@ export function QueueEditorPage() {
                 ]}
               />
             </FormRow>
-            <FormRow label="Concurrency cost" hint="Capacity units one item consumes (agent capacity is 1.0). Defaults from the channel capability matrix.">
+            {SHOW_UNBUILT && (
+              <FormRow label="Concurrency cost" hint="Capacity units one item consumes (agent capacity is 1.0). Defaults from the channel capability matrix.">
               <div className="flex flex-wrap gap-4">
                 {CHANNELS.map((c) => (
                   <label key={c} className="flex items-center gap-2 text-xs text-muted">
@@ -334,26 +340,34 @@ export function QueueEditorPage() {
                 ))}
               </div>
             </FormRow>
-            <FormRow label="Limits" hint="Per-agent cap on simultaneous items from this queue, and offer/wrap-up timers.">
+            )}
+            <FormRow label={!SHOW_UNBUILT ? 'Offer timeout' : 'Limits'} hint={!SHOW_UNBUILT ? 'How long an offer waits for the agent before it moves to the next person.' : 'Per-agent cap on simultaneous items from this queue, and offer/wrap-up timers.'}>
               <div className="flex flex-wrap gap-5">
-                <label className="flex items-center gap-2 text-xs text-muted">
+                {SHOW_UNBUILT && (
+                  <label className="flex items-center gap-2 text-xs text-muted">
                   Max items
                   <NumberInput label="Max concurrent items" value={q.maxConcurrentItems} min={1} max={8} onChange={(v) => patch({ maxConcurrentItems: v })} />
                 </label>
+                )}
                 <label className="flex items-center gap-2 text-xs text-muted">
                   Offer timeout
                   <NumberInput label="Offer timeout seconds" value={q.offerTimeoutSec} min={5} max={120} suffix="s" onChange={(v) => patch({ offerTimeoutSec: v })} />
                 </label>
-                <label className="flex items-center gap-2 text-xs text-muted">
+                {SHOW_UNBUILT && (
+                  <label className="flex items-center gap-2 text-xs text-muted">
                   Wrap-up
                   <NumberInput label="Wrap-up seconds" value={q.wrapUpSec} min={0} max={600} suffix="s" onChange={(v) => patch({ wrapUpSec: v })} />
                 </label>
+                )}
               </div>
             </FormRow>
-            <SwitchRow label="Disposition required" hint="Agents must pick a disposition before closing." checked={q.dispositionRequired} onChange={(v) => patch({ dispositionRequired: v })} />
+            {SHOW_UNBUILT && (
+              <SwitchRow label="Disposition required" hint="Agents must pick a disposition before closing." checked={q.dispositionRequired} onChange={(v) => patch({ dispositionRequired: v })} />
+            )}
           </Section>
 
-          <Section
+          {SHOW_UNBUILT && (
+            <Section
             title="Priority rules"
             icon={<ArrowDown className="rotate-180" />}
             description="Boosts add to the computed 0–100 priority. Priority is never raw user input."
@@ -385,11 +399,14 @@ export function QueueEditorPage() {
               ))}
             </ul>
           </Section>
+          )}
 
-          <OverflowSection q={q} onChange={(overflow) => patch({ overflow })} />
+          {SHOW_UNBUILT && (
+            <OverflowSection q={q} onChange={(overflow) => patch({ overflow })} />
+          )}
 
-          <Section title="Service level & hours" icon={<Timer />}>
-            <FormRow label="SLA policy" htmlFor="q-sla" hint="Ticket clocks (first response, resolution) come from this policy.">
+          <Section title={!SHOW_UNBUILT ? 'Service level' : 'Service level & hours'} icon={<Timer />}>
+            <FormRow label="SLA policy" htmlFor="q-sla" hint="Response clocks (first response, resolution) come from this policy, on its business hours.">
               <div className="flex items-center gap-2">
                 <Select id="q-sla" value={q.slaPolicyId} onChange={(e) => patch({ slaPolicyId: e.target.value })} className="max-w-sm">
                   {orgSla.map((p) => (
@@ -403,7 +420,8 @@ export function QueueEditorPage() {
                 </Link>
               </div>
             </FormRow>
-            <FormRow label="Business hours" htmlFor="q-cal">
+            {SHOW_UNBUILT && (
+              <FormRow label="Business hours" htmlFor="q-cal">
               <Select id="q-cal" value={q.calendarId} onChange={(e) => patch({ calendarId: e.target.value })} className="max-w-sm">
                 {orgCals.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -412,12 +430,15 @@ export function QueueEditorPage() {
                 ))}
               </Select>
             </FormRow>
-            <FormRow label="Service-level target" hint="Real-time answer target shown on the supervisor wallboard.">
+            )}
+            {SHOW_UNBUILT && (
+              <FormRow label="Service-level target" hint="Real-time answer target shown on the supervisor wallboard.">
               <div className="flex items-center gap-2 text-xs text-muted">
                 <NumberInput label="Service level percent" value={q.serviceLevel.pct} min={50} max={100} suffix="% answered within" onChange={(v) => patch({ serviceLevel: { ...q.serviceLevel, pct: v } })} />
                 <NumberInput label="Service level seconds" value={q.serviceLevel.withinSec} min={10} max={86400} suffix="seconds" onChange={(v) => patch({ serviceLevel: { ...q.serviceLevel, withinSec: v } })} />
               </div>
             </FormRow>
+            )}
           </Section>
         </div>
 

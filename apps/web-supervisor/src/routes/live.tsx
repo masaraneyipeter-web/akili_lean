@@ -1,3 +1,4 @@
+import { LIVE } from '@akili/client';
 import { liveConversations, type LiveConversation } from '@akili/testing';
 import {
   AiBadge,
@@ -17,6 +18,7 @@ import {
   Skeleton,
   SlaTimer,
   timeAgo,
+  Tooltip,
   useNow,
 } from '@akili/ui';
 import { clock24 } from '../lib/format';
@@ -75,7 +77,7 @@ function ListItem({ c, active, now }: { c: LiveConversation; active: boolean; no
           {lastVisible?.role === 'ai_agent' ? 'AI: ' : lastVisible?.role === 'human_agent' ? 'Agent: ' : ''}
           {lastVisible?.text.replace(/\n+/g, ' ')}
         </p>
-        <SentimentTrend series={c.sentiment} width={44} height={16} showValue={false} />
+        {c.sentiment.length > 0 && <SentimentTrend series={c.sentiment} width={44} height={16} showValue={false} />}
       </div>
     </Link>
   );
@@ -116,6 +118,22 @@ function Detail({ c, agents, now }: { c: LiveConversation; agents: LiveAgent[]; 
             {c.sla && <SlaTimer clock={c.sla} showKind />}
           </div>
         </div>
+        {LIVE ? (
+          <div className="flex items-center gap-1.5">
+            <Unavailable>
+              <Button size="sm" variant={c.mode === 'ai' ? 'primary' : undefined} disabled>
+                {c.mode === 'ai' ? <Hand aria-hidden /> : <UserRoundCog aria-hidden />}
+                {c.mode === 'ai' ? 'Pull back from AI' : c.mode === 'waiting' ? 'Assign' : 'Reassign'}
+              </Button>
+            </Unavailable>
+            <Unavailable>
+              <Button size="sm" disabled>
+                <Flag aria-hidden />
+                Flag for QA
+              </Button>
+            </Unavailable>
+          </div>
+        ) : (
         <div className="flex items-center gap-1.5">
           {c.mode === 'ai' && (
             <Button size="sm" variant="primary" onClick={() => setDialog('pull')}>
@@ -134,6 +152,7 @@ function Detail({ c, agents, now }: { c: LiveConversation; agents: LiveAgent[]; 
             {c.qaFlag ? 'Flagged' : 'Flag for QA'}
           </Button>
         </div>
+        )}
       </div>
       <div className="flex items-center gap-2 border-b border-border bg-surface-2/60 px-4 py-1.5 text-[11px] text-muted">
         <Eye className="size-3.5" aria-hidden />
@@ -163,7 +182,7 @@ function Detail({ c, agents, now }: { c: LiveConversation; agents: LiveAgent[]; 
         <aside className="min-h-0 space-y-4 overflow-y-auto border-l border-border bg-surface-2/40 px-4 py-4" aria-label="Conversation details">
           <div>
             <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-faint">Sentiment trajectory</div>
-            <SentimentTrend series={c.sentiment} width={150} height={36} />
+            {c.sentiment.length ? <SentimentTrend series={c.sentiment} width={150} height={36} /> : <span className="text-xs text-faint">Not scored in this deployment yet</span>}
           </div>
           <dl className="space-y-3">
             <Fact label="Handling">
@@ -196,12 +215,19 @@ function Detail({ c, agents, now }: { c: LiveConversation; agents: LiveAgent[]; 
             <Fact label="Started">
               {clock24(c.startedAt)} · {formatSpan(now - c.startedAt)} ago
             </Fact>
-            <Fact label="Work item">
-              <span className="font-mono text-xs">{c.workItemId}</span>
-              <span className="block text-[11px] text-muted">
-                Priority {c.priority} · cost {c.concurrencyCost} · {channelMeta[c.channel].label}
-              </span>
-            </Fact>
+            {LIVE ? (
+              <Fact label="Conversation">
+                <span className="font-mono text-xs">{c.id}</span>
+                <span className="block text-[11px] text-muted">{channelMeta[c.channel].label}</span>
+              </Fact>
+            ) : (
+              <Fact label="Work item">
+                <span className="font-mono text-xs">{c.workItemId}</span>
+                <span className="block text-[11px] text-muted">
+                  Priority {c.priority} · cost {c.concurrencyCost} · {channelMeta[c.channel].label}
+                </span>
+              </Fact>
+            )}
             {c.compliance.length > 0 && (
               <Fact label="Compliance">
                 <span className="flex flex-wrap gap-1">
@@ -211,7 +237,7 @@ function Detail({ c, agents, now }: { c: LiveConversation; agents: LiveAgent[]; 
                 </span>
               </Fact>
             )}
-            <Fact label="Customer mood">{sentimentLast <= -0.4 ? 'Frustrated — consider stepping in' : sentimentLast < 0 ? 'Slightly negative' : 'Calm'}</Fact>
+            <Fact label="Customer mood">{!c.sentiment.length ? <span className="text-faint">Not scored</span> : sentimentLast <= -0.4 ? 'Frustrated — consider stepping in' : sentimentLast < 0 ? 'Slightly negative' : 'Calm'}</Fact>
           </dl>
         </aside>
       </div>
@@ -219,6 +245,17 @@ function Detail({ c, agents, now }: { c: LiveConversation; agents: LiveAgent[]; 
       <ReassignDialog conv={c} agents={agents} open={dialog === 'reassign'} onOpenChange={(o) => setDialog(o ? 'reassign' : null)} />
       <FlagQaDialog conv={c} open={dialog === 'qa'} onOpenChange={(o) => setDialog(o ? 'qa' : null)} />
     </Card>
+  );
+}
+
+/** Live mode: an action with no backend yet, shown disabled with the reason on hover. */
+function Unavailable({ children }: { children: React.ReactNode }) {
+  return (
+    <Tooltip content="Not available in this deployment yet">
+      <span tabIndex={0} className="inline-flex rounded-md focus-visible:outline-2 focus-visible:outline-focus">
+        {children}
+      </span>
+    </Tooltip>
   );
 }
 

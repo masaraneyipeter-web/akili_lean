@@ -1,3 +1,4 @@
+import { api, LIVE } from '@akili/client';
 import { customerById, orgById, type TicketStatus } from '@akili/testing';
 import { Link, useParams } from '@tanstack/react-router';
 import {
@@ -226,7 +227,21 @@ export function TicketDetailPage() {
                 <dt className="text-muted">Queue</dt>
                 <dd className="text-fg">{t.queue}</dd>
                 <dt className="text-muted">Assignee</dt>
-                <dd className="text-fg">{t.assignee ?? 'Unassigned'}</dd>
+                <dd className="text-fg">
+                  {t.assignee ?? 'Unassigned'}
+                  {LIVE && !t.assignee && (
+                    <button
+                      className="ml-2 cursor-pointer text-xs font-medium text-primary hover:underline"
+                      onClick={() =>
+                        api<{ id: string }>('POST', `/v1/tickets/${t.id}/assign`, { userId: useDesk.getState().me.id })
+                          .then(() => toast('Ticket taken', { tone: 'good', body: 'It is in your list now.' }))
+                          .catch((e) => toast('Couldn’t take the ticket', { tone: 'warn', body: e instanceof Error ? e.message : undefined }))
+                      }
+                    >
+                      Take ticket
+                    </button>
+                  )}
+                </dd>
                 {t.externalRef && (
                   <>
                     <dt className="text-muted">External ref</dt>

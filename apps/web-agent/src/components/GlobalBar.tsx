@@ -1,3 +1,4 @@
+import { LIVE } from '@akili/client';
 import { Link, useRouterState } from '@tanstack/react-router';
 import { customerById, orgById } from '@akili/testing';
 import {
@@ -75,7 +76,7 @@ export function GlobalBar() {
           <Kbd>K</Kbd>
         </span>
       </button>
-      <DemoTag className="hidden 2xl:inline-flex" />
+      {!LIVE && <DemoTag className="hidden 2xl:inline-flex" />}
       <ThemeToggle />
       <AgentStateMenu />
     </header>

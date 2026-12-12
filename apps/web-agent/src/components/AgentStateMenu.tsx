@@ -12,7 +12,8 @@ import {
   formatDuration,
   useNow,
 } from '@akili/ui';
-import { ChevronDown, Clock } from 'lucide-react';
+import { useAccountSecurity } from '@akili/client';
+import { ChevronDown, Clock, LogOut, ShieldCheck } from 'lucide-react';
 import { useDesk } from '../store';
 
 const OPTIONS: { state: AgentState; reason?: string }[] = [
@@ -28,6 +29,7 @@ export function AgentStateMenu() {
   const now = useNow();
   const { agentState, stateSince, stateReason, pendingState, me, setAgentState } = useDesk();
   const m = agentStateMeta[agentState];
+  const account = useAccountSecurity();
   return (
     <div className="flex items-center gap-2">
       {pendingState && (
@@ -69,8 +71,22 @@ export function AgentStateMenu() {
           <div className="px-2 py-1.5 text-[11px] leading-snug text-muted">
             Non-routable states wait until your active work is finished — they are queued, never ignored. Shortcut <b>Ctrl+Shift+B</b>.
           </div>
+          {account.live && (
+            <>
+              <MenuSeparator />
+              <MenuItem onSelect={account.openTwoFactor} disabled={account.mfaEnabled !== false}>
+                <ShieldCheck className="size-4" />
+                <span>{account.mfaEnabled ? 'Two-factor sign-in is on' : 'Turn on two-factor sign-in'}</span>
+              </MenuItem>
+              <MenuItem onSelect={() => void account.signOut()}>
+                <LogOut className="size-4" />
+                <span>Sign out</span>
+              </MenuItem>
+            </>
+          )}
         </MenuContent>
       </Menu>
+      {account.dialog}
     </div>
   );
 }

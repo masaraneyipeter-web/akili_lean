@@ -5,9 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p tsconfig.json && vite build",
+    "build": "tsc -p tsconfig.json && vite build && vite build -c vite.widget.config.ts",
+    "build:demo": "tsc -p tsconfig.json && vite build && vite build -c vite.widget.config.ts",
     "preview": "vite preview",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "build:widget": "vite build -c vite.widget.config.ts",
+    "size": "node -e \"const z=require('zlib'),f=require('fs');const b=f.readFileSync('dist-widget/widget.js');const g=z.gzipSync(b).length;console.log('widget.js',b.length,'bytes,',g,'gzip');if(g>60*1024)process.exit(1)\""
   },
   "dependencies": {
     "@akili/testing": "workspace:*",

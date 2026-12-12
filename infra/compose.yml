@@ -1,0 +1,120 @@
+# AKILI lean footprint (ADR-017): one host, one Postgres, one backend, Caddy in front, nightly off-box backups.
+#   docker compose --env-file .env up -d --build
+# Staging: the same stack with its own .env on a second small host (see docs/runbooks/deploy.md).
+name: ${COMPOSE_PROJECT_NAME:-akili}
+
+# Container logs rotate so they can never fill the disk.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+
+x-platform-env: &platform-env
+  NODE_ENV: production
+  PUBLIC_URL: https://${AKILI_DOMAIN}
+  DATABASE_URL: postgres://akili_app:${AKILI_APP_PASSWORD}@postgres:5432/akili
+  AKILI_SECRET_KEY: ${AKILI_SECRET_KEY}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  AKILI_LLM_PROVIDER: ${AKILI_LLM_PROVIDER:-}
+  AKILI_LLM_MAX_RETRIES: ${AKILI_LLM_MAX_RETRIES:-}
+  AKILI_LLM_TIMEOUT_MS: ${AKILI_LLM_TIMEOUT_MS:-}
+  AKILI_LLM_IDLE_TIMEOUT_MS: ${AKILI_LLM_IDLE_TIMEOUT_MS:-}
+  AKILI_LLM_MAX_DURATION_MS: ${AKILI_LLM_MAX_DURATION_MS:-}
+  AKILI_LLM_MODEL_ECONOMY: ${AKILI_LLM_MODEL_ECONOMY:-}
+  AKILI_LLM_MODEL_BALANCED: ${AKILI_LLM_MODEL_BALANCED:-}
+  AKILI_LLM_MODEL_PREMIUM: ${AKILI_LLM_MODEL_PREMIUM:-}
+  TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+  TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+  SMTP_URL: ${SMTP_URL:-}
+  SYSTEM_EMAIL_FROM: ${SYSTEM_EMAIL_FROM:-}
+  OPERATOR_EMAIL: ${OPERATOR_EMAIL:-}
+  EMAIL_INBOUND_SECRET: ${EMAIL_INBOUND_SECRET:-}
+  EMAIL_INBOUND_DOMAIN: ${EMAIL_INBOUND_DOMAIN:-}
+  WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+  WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DB_POOL_MAX: ${DB_POOL_MAX:-10}
+
+services:
+  postgres:
+    logging: *logging
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: akili_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: akili
+    command: ["postgres", "-c", "shared_buffers=256MB", "-c", "max_connections=60", "-c", "log_min_duration_statement=1000"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U akili_owner -d akili"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    shm_size: 256mb
+
+  # Forward-only migrations; the platform starts only after they succeed. Only this one-off job holds the
+  # database owner's credentials (also used for `docker compose run --rm migrate node dist/provision.js`):
+  # the long-running platform connects as akili_app, which cannot bypass row-level security.
+  migrate:
+    logging: *logging
+    image: ${COMPOSE_PROJECT_NAME:-akili}-platform:latest
+    build: { context: .., dockerfile: infra/docker/platform.Dockerfile }
+    environment:
+      <<: *platform-env
+      OWNER_DATABASE_URL: postgres://akili_owner:${POSTGRES_PASSWORD}@postgres:5432/akili
+      AKILI_APP_PASSWORD: ${AKILI_APP_PASSWORD}
+    command: ["node", "dist/migrate.js"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  platform:
+    logging: *logging
+    image: ${COMPOSE_PROJECT_NAME:-akili}-platform:latest
+    restart: unless-stopped
+    environment: *platform-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    stop_grace_period: 20s
+
+  caddy:
+    logging: *logging
+    image: ${COMPOSE_PROJECT_NAME:-akili}-web:latest
+    build: { context: .., dockerfile: infra/docker/web.Dockerfile }
+    restart: unless-stopped
+    environment:
+      AKILI_DOMAIN: ${AKILI_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [platform]
+
+  # Nightly encrypted dump to Cloudflare R2, and a weekly restore test into a scratch database.
+  backup:
+    logging: *logging
+    build: { context: ./backup }
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGUSER: akili_owner
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: akili
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      AWS_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+      BACKUP_PREFIX: ${COMPOSE_PROJECT_NAME:-akili}
+    depends_on:
+      postgres: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

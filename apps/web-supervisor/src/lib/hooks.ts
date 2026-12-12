@@ -34,12 +34,14 @@ export function useOverview() {
   const k = kpis(scoped.queues, scoped.agents, scoped.conversations, now);
   const sparks = useMemo(() => {
     const series = scoped.frames.map((f) => kpis(f, scoped.agents, scoped.conversations, now));
+    // Live mode marks "no data yet" as NaN; a sparkline draws only the points that exist.
+    const pick = (f: (x: (typeof series)[number]) => number) => series.map(f).filter(Number.isFinite);
     return {
-      inQueue: series.map((x) => x.inQueue),
-      sl: series.map((x) => x.sl),
-      asa: series.map((x) => x.asa),
-      aiActive: series.map((x) => x.aiActive),
-      containment: series.map((x) => x.containment),
+      inQueue: pick((x) => x.inQueue),
+      sl: pick((x) => x.sl),
+      asa: pick((x) => x.asa),
+      aiActive: pick((x) => x.aiActive),
+      containment: pick((x) => x.containment),
     };
     // frames only change on tick; `now` changes every second but is irrelevant to these series
     // eslint-disable-next-line react-hooks/exhaustive-deps

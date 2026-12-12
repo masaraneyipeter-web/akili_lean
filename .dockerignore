@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/dist-widget
+**/dist-demo
+**/.turbo
+**/coverage
+**/screenshots
+.git
+.env
+.env.*
+infra/.env*
+docs

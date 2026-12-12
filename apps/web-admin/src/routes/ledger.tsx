@@ -1,10 +1,11 @@
 import type { Classification, DisputeState, LedgerLine, VerificationBasis } from '@akili/testing';
 import { basisLabel, ledgerLines, ledgerPeriod, tenantProfile } from '@akili/testing';
-import { Badge, Button, Card, CardBody, CardHeader, ChannelIcon, ColumnChart, Dialog, DialogContent, Input, Select, StatTile, Table, Td, Th, TierPill, Tooltip, Tr, cn, dateTime, toast } from '@akili/ui';
+import { Badge, Button, Card, CardBody, CardHeader, ChannelIcon, ColumnChart, Dialog, DialogContent, Input, Label, Select, StatTile, Table, Td, Th, TierPill, Tooltip, Tr, cn, dateTime, toast } from '@akili/ui';
 import { BadgeCheck, ChevronLeft, ChevronRight, Download, FileSpreadsheet, Flag, Handshake, Lock, Search, ShieldCheck, Sparkles } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { CopyButton, KV, Mono, OrgTag, downloadCsv, orgName, usd } from '../components/bits';
 import { Page, PageSkeleton, useFixture } from '../components/page';
+import { LIVE } from '../lib/live';
 import { useAdmin, useScope } from '../store';
 
 const clsMeta: Record<Classification, { label: string; tone: 'good' | 'info' | 'neutral'; Icon: typeof BadgeCheck; free: boolean }> = {
@@ -17,11 +18,17 @@ const disputeTone: Record<DisputeState, 'neutral' | 'warn' | 'good' | 'critical'
 const PAGE = 25;
 
 export function LedgerPage() {
-  const q = useFixture('ledger', ledgerLines, 450);
+  const fixture = useFixture('ledger', ledgerLines, 450);
+  const live = useAdmin((s) => s.ledger);
+  const q = { data: live ?? fixture.data };
   return (
     <Page
       title="Resolution Ledger"
-      description="The ledger is the invoice. Every AI resolution, its classification and the evidence for it — contained and assisted are always free; only verified resolutions are billed, at $0.15 digital."
+      description={
+        LIVE
+          ? 'The ledger is the invoice. Every AI resolution this month, its classification and the evidence for it. Contained and assisted are always free; only verified resolutions are billed.'
+          : 'The ledger is the invoice. Every AI resolution, its classification and the evidence for it — contained and assisted are always free; only verified resolutions are billed, at $0.15 digital.'
+      }
       actions={q.data ? <ExportButton lines={q.data} /> : undefined}
     >
       {q.data ? <Ledger lines={q.data} /> : <PageSkeleton />}
@@ -64,6 +71,8 @@ function Ledger({ lines: all }: { lines: LedgerLine[] }) {
   const { orgScope } = useScope();
   const disputes = useAdmin((s) => s.disputes);
   const setDispute = useAdmin((s) => s.setDispute);
+  const summary = useAdmin((s) => s.ledgerSummary);
+  const [reason, setReason] = useState('');
   const [channel, setChannel] = useState('all');
   const [cls, setCls] = useState('all');
   const [basis, setBasis] = useState('all');
@@ -109,10 +118,20 @@ function Ledger({ lines: all }: { lines: LedgerLine[] }) {
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
   const pg = Math.min(page, pages - 1);
   const shown = rows.slice(pg * PAGE, pg * PAGE + PAGE);
-  const openLine = open ? (disputes[open.id] ? { ...open, dispute: disputes[open.id] } : open) : null;
+  const current = open ? all.find((l) => l.id === open.id) ?? open : null;
+  const openLine = current ? (disputes[current.id] ? { ...current, dispute: disputes[current.id] } : current) : null;
 
   return (
     <>
+      {summary && orgScope === 'all' ? (
+        <div className="mb-4 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+          <StatTile label="Verified · billable" value={summary.verified.toLocaleString()} hint={`${summary.freeAllowanceUsed.toLocaleString()} of ${summary.freeAllowance.toLocaleString()} free this month`} />
+          <StatTile label="Contained · free" value={summary.contained.toLocaleString()} hint="AI-only, verification inconclusive" />
+          <StatTile label="Assisted · free" value={summary.assisted.toLocaleString()} hint="AI gathered context, human resolved" />
+          <StatTile label="Amount this month" value={usd(summary.finalisedUsd + summary.provisionalUsd)} hint={`${usd(summary.finalisedUsd)} final · ${usd(summary.provisionalUsd)} provisional${summary.suspendedUsd ? ` · ${usd(summary.suspendedUsd)} suspended` : ''}`} />
+          <StatTile label="Our cost per verified" value={summary.verified ? usd(summary.ourCostUsd / summary.verified, 3) : '—'} hint={`${usd(summary.ourCostUsd, 2)} model cost this month`} />
+        </div>
+      ) : (
       <div className="mb-4 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
         <StatTile label="Verified · billable" value={stats.verified.toLocaleString()} hint={`${usd(stats.gross)} at $0.15 · band 0–5,000`} />
         <StatTile label="Contained · free" value={stats.contained.toLocaleString()} hint="AI-only, verification inconclusive" />
@@ -120,6 +139,7 @@ function Ledger({ lines: all }: { lines: LedgerLine[] }) {
         <StatTile label="Amount this period" value={usd(stats.net)} hint={orgScope === 'all' ? `after ${tenantProfile.verifiedIncluded} included (−${usd(stats.included)})` : 'gross · allowance applied tenant-wide'} />
         <StatTile label="Our cost per verified" value={usd(stats.avgCost, 3)} hint="Shown on every line" status="good" />
       </div>
+      )}
       <div className="mb-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
         <Card>
           <CardHeader title="Verified resolutions per day" description={`${new Date(ledgerPeriod.start).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} – ${new Date(ledgerPeriod.end).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} · ${ledgerPeriod.label.toLowerCase()}`} />
@@ -128,17 +148,24 @@ function Ledger({ lines: all }: { lines: LedgerLine[] }) {
           </CardBody>
         </Card>
         <Card>
-          <CardHeader title="Reconciliation" description="Daily job against the operational source of truth" />
+          <CardHeader title={summary ? 'This month' : 'Reconciliation'} description={summary ? 'Totals computed from the ledger rows' : 'Daily job against the operational source of truth'} />
           <CardBody className="space-y-2">
-            <div className="flex items-center gap-2 rounded-md bg-good-soft px-3 py-2 text-[13px] font-medium text-good">
-              <ShieldCheck className="size-4" aria-hidden />
-              Variance 0 · reconciled today 03:00
-            </div>
+            {!summary && (
+              <div className="flex items-center gap-2 rounded-md bg-good-soft px-3 py-2 text-[13px] font-medium text-good">
+                <ShieldCheck className="size-4" aria-hidden />
+                Variance 0 · reconciled today 03:00
+              </div>
+            )}
             <dl className="divide-y divide-border">
               <KV k="Claims this period">{lines.length.toLocaleString()}</KV>
               <KV k="Disputes raised">{stats.challenged}</KV>
-              <KV k="Price book">pb-2026.10 · stamped per line</KV>
-              <KV k="Verifier">verifier@5 · suite@7</KV>
+              <KV k="Price book">{summary ? summary.priceBook : 'pb-2026.10'} · stamped per line</KV>
+              <KV k="Verifier">{summary ? lines[0]?.verifierVersion ?? '—' : 'verifier@5 · suite@7'}</KV>
+              {summary && (
+                <KV k="Vetoes this month">
+                  {summary.vetoesUsed} of {summary.vetoesAllowed}
+                </KV>
+              )}
             </dl>
             <p className="flex items-start gap-1.5 text-[11px] text-faint">
               <Lock className="mt-px size-3 shrink-0" aria-hidden />
@@ -258,7 +285,43 @@ function Ledger({ lines: all }: { lines: LedgerLine[] }) {
           <DialogContent side="right" title={`Resolution ${openLine.id}`} description={`${orgName(openLine.organizationId)} · ${openLine.intent} · ${new Date(openLine.at).toLocaleString()}`} className="w-[520px]">
             <Explain l={openLine} />
             <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-border pt-4">
-              {openLine.classification === 'verified' && openLine.dispute === 'none' ? (
+              {summary && openLine.classification === 'verified' && openLine.dispute === 'none' ? (
+                ((openLine as LedgerLine & { priceUsd?: number }).priceUsd ?? openLine.rateUsd) > 0 ? (
+                  <div className="w-full space-y-2">
+                    <Label htmlFor="dispute-reason">Why are you challenging this line?</Label>
+                    <Input id="dispute-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. The customer came back the next day with the same problem" />
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        disabled={reason.trim().length < 3}
+                        onClick={() => {
+                          setDispute(openLine.id, 'challenged', reason.trim());
+                          setReason('');
+                          toast('Line challenged', { body: 'Suspended from collection until reviewed against the evidence.', tone: 'info' });
+                        }}
+                      >
+                        <Flag />
+                        Challenge this line
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={reason.trim().length < 3 || summary.vetoesUsed >= summary.vetoesAllowed}
+                        title={summary.vetoesUsed >= summary.vetoesAllowed ? "This month's veto allowance is used" : undefined}
+                        onClick={() => {
+                          setDispute(openLine.id, 'vetoed', reason.trim());
+                          setReason('');
+                          toast('Line vetoed', { body: 'Removed from the invoice. No questions asked, within the monthly allowance.', tone: 'info' });
+                        }}
+                      >
+                        Veto ({summary.vetoesAllowed - summary.vetoesUsed} left this month)
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <span className="text-xs text-muted">This line is inside the free allowance — there is nothing to challenge.</span>
+                )
+              ) : openLine.classification === 'verified' && openLine.dispute === 'none' ? (
                 <Button
                   size="sm"
                   onClick={() => {

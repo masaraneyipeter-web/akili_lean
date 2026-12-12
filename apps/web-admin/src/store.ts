@@ -15,6 +15,7 @@ import type {
   HandoverPolicy,
   KnowledgeBase,
   LanguagePolicy,
+  LedgerLine,
   Lifecycle,
   OrgConfig,
   QueueConfig,
@@ -83,6 +84,33 @@ const hex = (n: number) => Array.from({ length: n }, () => Math.floor(Math.rando
 export const newTraceId = () => hex(32);
 const key = (k: Kind, id: string) => `${k}:${id}`;
 
+/** The platform's month summary for the Resolution Ledger (live mode only). */
+export interface LedgerSummary {
+  month: string;
+  priceBook: string;
+  currency: string;
+  verified: number;
+  contained: number;
+  assisted: number;
+  finalisedUsd: number;
+  provisionalUsd: number;
+  suspendedUsd: number;
+  freeAllowance: number;
+  freeAllowanceUsed: number;
+  ourCostUsd: number;
+  challenged: number;
+  vetoesUsed: number;
+  vetoesAllowed: number;
+}
+
+/** The link from the latest invitation, shown so the admin can pass it on (live mode only). */
+export interface InviteLink {
+  name: string;
+  email: string;
+  url: string;
+  emailed: boolean;
+}
+
 interface AdminState extends Collections {
   orgScope: string;
   users: AdminUser[];
@@ -94,6 +122,10 @@ interface AdminState extends Collections {
   /** JSON of the live version of each entity, used for diffs and discard. */
   published: Record<string, string>;
   paletteOpen: boolean;
+  /** Live mode: the ledger lines and month summary from the platform; null in the demo. */
+  ledger: LedgerLine[] | null;
+  ledgerSummary: LedgerSummary | null;
+  lastInvite: InviteLink | null;
 
   setOrgScope: (s: string) => void;
   setPaletteOpen: (o: boolean) => void;
@@ -109,7 +141,12 @@ interface AdminState extends Collections {
   updateUser: (id: string, patch: Partial<AdminUser>, changes: FieldChange[], action: string) => void;
   addTag: (t: TagDef) => void;
   removeTag: (name: string) => void;
-  setDispute: (lineId: string, s: DisputeState) => void;
+  setDispute: (lineId: string, s: DisputeState, reason?: string) => void;
+  /** Live mode: a fresh invitation link for someone who has not accepted yet. */
+  resendInvite: (id: string) => void;
+  /** Live mode: turns off someone's two-factor sign-in and signs them out everywhere. */
+  resetMfa: (id: string) => void;
+  setLastInvite: (l: InviteLink | null) => void;
   addEvalRun: (r: EvalRun) => void;
   updateEvalRun: (id: string, patch: Partial<EvalRun>) => void;
   updateKb: (id: string, patch: Partial<KnowledgeBase>) => void;
@@ -169,6 +206,9 @@ export const useAdmin = create<AdminState>()((set, get) => {
     disputes: {},
     published: {},
     paletteOpen: false,
+    ledger: null,
+    ledgerSummary: null,
+    lastInvite: null,
 
     setOrgScope: (orgScope) => set({ orgScope }),
     setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
@@ -278,6 +318,9 @@ export const useAdmin = create<AdminState>()((set, get) => {
       set((s) => ({ disputes: { ...s.disputes, [lineId]: st } }));
       pushAudit({ action: 'ledger.line_challenged', objectType: 'Ledger line', objectId: lineId, objectName: lineId, changes: [{ field: 'Dispute state', before: 'none', after: st }] });
     },
+    resendInvite: () => {},
+    resetMfa: () => {},
+    setLastInvite: (lastInvite) => set({ lastInvite }),
     addEvalRun: (r) => set((s) => ({ evalRuns: [r, ...s.evalRuns] })),
     updateEvalRun: (id, patch) => set((s) => ({ evalRuns: s.evalRuns.map((r) => (r.id === id ? { ...r, ...patch } : r)) })),
     updateKb: (id, patch) => set((s) => ({ knowledgeBases: s.knowledgeBases.map((k) => (k.id === id ? { ...k, ...patch } : k)) })),

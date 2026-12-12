@@ -6,6 +6,7 @@ import { KV, LockNote } from '../components/bits';
 import { Page } from '../components/page';
 import { SectionDiff, VersionStatus } from '../components/versioning';
 import { diffEntities, stripMeta } from '../lib/diff';
+import { LIVE, SHOW_UNBUILT, newId } from '../lib/live';
 import { useAdmin, useScope } from '../store';
 
 const TZ = ['Africa/Lagos', 'Africa/Nairobi', 'Africa/Johannesburg', 'Africa/Accra', 'Africa/Cairo', 'Africa/Kigali', 'Africa/Casablanca'];
@@ -110,7 +111,7 @@ function EditOrg({ org, onClose }: { org: OrgConfig; onClose: () => void }) {
   const changes = diffEntities(stripMeta(org), stripMeta(f));
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent title={`Edit ${org.name}`} description={`Publishing creates v${org.meta.version + 1}. Branding updates the widget and email templates within seconds.`} className="w-[560px]">
+      <DialogContent title={`Edit ${org.name}`} description={!SHOW_UNBUILT ? `Publishing creates v${org.meta.version + 1}.` : `Publishing creates v${org.meta.version + 1}. Branding updates the widget and email templates within seconds.`} className="w-[560px]">
         <div className="grid grid-cols-2 gap-3">
           <div className="col-span-2">
             <Label htmlFor={ids.n}>Name</Label>
@@ -123,6 +124,7 @@ function EditOrg({ org, onClose }: { org: OrgConfig; onClose: () => void }) {
               <Input aria-label="Brand colour hex" value={f.color} onChange={(e) => setF({ ...f, color: e.target.value })} className="font-mono" />
             </div>
           </div>
+          {SHOW_UNBUILT && (
           <div>
             <Label htmlFor={ids.tz}>Time zone</Label>
             <Select id={ids.tz} value={f.timezone} onChange={(e) => setF({ ...f, timezone: e.target.value })}>
@@ -131,6 +133,8 @@ function EditOrg({ org, onClose }: { org: OrgConfig; onClose: () => void }) {
               ))}
             </Select>
           </div>
+          )}
+          {SHOW_UNBUILT && (
           <div>
             <Label htmlFor={ids.l}>Default language</Label>
             <Select id={ids.l} value={f.defaultLanguage} onChange={(e) => setF({ ...f, defaultLanguage: e.target.value })}>
@@ -139,14 +143,19 @@ function EditOrg({ org, onClose }: { org: OrgConfig; onClose: () => void }) {
               ))}
             </Select>
           </div>
+          )}
+          {SHOW_UNBUILT && (
           <div>
             <Label htmlFor={ids.d}>Support domain</Label>
             <Input id={ids.d} value={f.supportDomain} onChange={(e) => setF({ ...f, supportDomain: e.target.value })} />
           </div>
+          )}
         </div>
+        {SHOW_UNBUILT && (
         <LockNote className="mt-3" title="Residency is fixed per contract">
           Moving an organisation to another cell (for example za-1) is a contract-triggered migration, not a setting.
         </LockNote>
+        )}
         <div className="mt-3">
           <SectionDiff changes={changes} empty="No changes yet." />
         </div>
@@ -206,7 +215,7 @@ function AddOrg({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boole
               create(
                 'orgs',
                 {
-                  id: `org_${short.toLowerCase()}${Date.now().toString(36).slice(-3)}`, name: name.trim(), short, vertical: 'Not set', color: '#257de0', status: 'onboarding', countries: country, jurisdiction: country === 'Ghana' ? 'GH — DPA 2012' : country, regulator: '—', cell: 'eu-1',
+                  id: LIVE ? newId('org') : `org_${short.toLowerCase()}${Date.now().toString(36).slice(-3)}`, name: name.trim(), short, vertical: 'Not set', color: '#257de0', status: 'onboarding', countries: country, jurisdiction: country === 'Ghana' ? 'GH — DPA 2012' : country, regulator: '—', cell: 'eu-1',
                   residencyNote: 'Cross-border transfer basis to be recorded.', timezone: country === 'Kenya' ? 'Africa/Nairobi' : country === 'South Africa' ? 'Africa/Johannesburg' : country === 'Nigeria' ? 'Africa/Lagos' : 'Africa/Accra', defaultLanguage: 'en-GH', supportDomain: '', businessUnits: [],
                 },
                 true,

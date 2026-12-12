@@ -62,10 +62,14 @@ export const languages: Language[] = [
   { code: 'nr', name: 'isiNdebele', tier_text: 'T4', tier_stt: 'T4', tier_tts: 'T4', enabled: false },
 ];
 
-export const langByCode = (code: string) =>
-  languages.find((l) => l.code === code) ??
-  languages.find((l) => code.startsWith(l.code)) ??
-  languages.find((l) => l.code.startsWith(`${code}-`))!;
+/** Exact code, then its base language, then any regional variant; an unknown language is unsupported (T4), never undefined. */
+export const langByCode = (code: string): Language => {
+  const base = code.split('-')[0]!;
+  return languages.find((l) => l.code === code) ??
+    languages.find((l) => l.code === base) ??
+    languages.find((l) => l.code.startsWith(`${base}-`)) ??
+    { code, name: code, tier_text: 'T4', tier_stt: 'T4', tier_tts: 'T4', enabled: false };
+};
 
 const tierRank = { T1: 1, T2: 2, T3: 3, T4: 4 } as const;
 export const worstTier = (...t: Language['tier_text'][]) =>
@@ -234,15 +238,15 @@ export const conversations: Conversation[] = [
     messages: [
       { id: 'm1', role: 'system', kind: 'disclosure', text: 'You’re chatting with Nyota’s AI assistant. A person can join at any time — just ask.', at: ago(min(8)) },
       { id: 'm2', role: 'customer', text: 'Hi, there is a debit of 12,500 on my wallet I did not make', at: ago(min(7) + sec(40)) },
-      { id: 'm3', role: 'ai_agent', author: 'Nyota AI', text: 'I’m sorry to hear that. To look at your account I need to verify it’s you — I’ve sent a 6-digit code to +234 ••• ••• 1847.', at: ago(min(7) + sec(30)), confidence: 0.97, model: 'gw-llm/standard', promptVersion: 'nyota-support@22' },
+      { id: 'm3', role: 'ai_agent', author: 'Nyota AI', text: 'I’m sorry to hear that. To look at your account I need to verify it’s you — I’ve sent a 6-digit code to +234 ••• ••• 1847.', at: ago(min(7) + sec(30)), confidence: 0.97, model: 'gw-llm/balanced', promptVersion: 'nyota-support@22' },
       { id: 'm4', role: 'customer', text: '482913', at: ago(min(6) + sec(10)) },
-      { id: 'm5', role: 'ai_agent', author: 'Nyota AI', text: 'Thanks, you’re verified. I can see a debit of ₦12,500 to “QuickMart POS 22” on 3 Dec at 18:42. Was your card with you at the time?', at: ago(min(5) + sec(50)), confidence: 0.94, model: 'gw-llm/standard', promptVersion: 'nyota-support@22' },
+      { id: 'm5', role: 'ai_agent', author: 'Nyota AI', text: 'Thanks, you’re verified. I can see a debit of ₦12,500 to “QuickMart POS 22” on 3 Dec at 18:42. Was your card with you at the time?', at: ago(min(5) + sec(50)), confidence: 0.94, model: 'gw-llm/balanced', promptVersion: 'nyota-support@22' },
       { id: 'm6', role: 'customer', text: 'Yes it was in my bag the whole time. I was at home', at: ago(min(5) + sec(10)) },
-      { id: 'm7', role: 'ai_agent', author: 'Nyota AI', text: 'Understood. I’d recommend freezing the card ending 4417 now so nothing else goes through. Shall I do that?', at: ago(min(4) + sec(40)), confidence: 0.91, citations: [{ articleId: 'kb_freeze', title: 'Freezing and unfreezing your card', anchor: '§1', version: 4 }], model: 'gw-llm/standard', promptVersion: 'nyota-support@22' },
+      { id: 'm7', role: 'ai_agent', author: 'Nyota AI', text: 'Understood. I’d recommend freezing the card ending 4417 now so nothing else goes through. Shall I do that?', at: ago(min(4) + sec(40)), confidence: 0.91, citations: [{ articleId: 'kb_freeze', title: 'Freezing and unfreezing your card', anchor: '§1', version: 4 }], model: 'gw-llm/balanced', promptVersion: 'nyota-support@22' },
       { id: 'm8', role: 'customer', text: 'yes freeze it', at: ago(min(4) + sec(5)) },
-      { id: 'm9', role: 'ai_agent', author: 'Nyota AI', text: 'Done — card •••• 4417 is frozen. You can unfreeze it any time in the app.', at: ago(min(3) + sec(50)), confidence: 0.98, model: 'gw-llm/standard', promptVersion: 'nyota-support@22' },
+      { id: 'm9', role: 'ai_agent', author: 'Nyota AI', text: 'Done — card •••• 4417 is frozen. You can unfreeze it any time in the app.', at: ago(min(3) + sec(50)), confidence: 0.98, model: 'gw-llm/balanced', promptVersion: 'nyota-support@22' },
       { id: 'm10', role: 'customer', text: 'ok but I want my money back. who will refund me??', at: ago(min(1) + sec(30)) },
-      { id: 'm11', role: 'ai_agent', author: 'Nyota AI', kind: 'transition', text: 'I’m bringing in a colleague who can decide on the refund. They can see everything we’ve discussed, so you won’t need to repeat anything.', at: ago(sec(50)), confidence: 0.58, model: 'gw-llm/standard', promptVersion: 'nyota-support@22' },
+      { id: 'm11', role: 'ai_agent', author: 'Nyota AI', kind: 'transition', text: 'I’m bringing in a colleague who can decide on the refund. They can see everything we’ve discussed, so you won’t need to repeat anything.', at: ago(sec(50)), confidence: 0.58, model: 'gw-llm/balanced', promptVersion: 'nyota-support@22' },
       { id: 'm12', role: 'system', kind: 'handover_marker', text: 'Handover · Tier 3 tool needs a person (refund)', at: ago(sec(46)) },
       { id: 'm13', role: 'customer', text: 'please hurry', at: ago(sec(20)) },
     ],
@@ -256,7 +260,7 @@ export const conversations: Conversation[] = [
     messages: [
       { id: 'w1', role: 'system', kind: 'disclosure', text: 'Unazungumza na msaidizi wa AI wa Baobab. Mtu anaweza kujiunga wakati wowote.', at: ago(min(22)) },
       { id: 'w2', role: 'customer', text: 'Habari, oda yangu BB-20931 ilikuwa ifike jana lakini sijaipata', at: ago(min(21)) },
-      { id: 'w3', role: 'ai_agent', author: 'Baobab AI', text: 'Pole sana kwa usumbufu. Oda BB-20931 iko na msafirishaji tangu jana saa 10 jioni. Ningependa kukuunganisha na mwenzangu ili afuatilie.', at: ago(min(20) + sec(30)), confidence: 0.71, model: 'gw-llm/standard', promptVersion: 'baobab-orders@9' },
+      { id: 'w3', role: 'ai_agent', author: 'Baobab AI', text: 'Pole sana kwa usumbufu. Oda BB-20931 iko na msafirishaji tangu jana saa 10 jioni. Ningependa kukuunganisha na mwenzangu ili afuatilie.', at: ago(min(20) + sec(30)), confidence: 0.71, model: 'gw-llm/balanced', promptVersion: 'baobab-orders@9' },
       { id: 'w4', role: 'system', kind: 'handover_marker', text: 'Handover · Courier chase needs a person', at: ago(min(20)) },
       { id: 'w5', role: 'human_agent', author: 'Thandi D.', text: 'Habari Wanjiru, mimi ni Thandi. Ninawasiliana na msafirishaji sasa hivi.', at: ago(min(12)), status: 'read' },
       { id: 'w6', role: 'customer', text: 'Sawa asante', at: ago(min(11)) },
@@ -290,7 +294,7 @@ export const conversations: Conversation[] = [
     messages: [
       { id: 'f1', role: 'system', kind: 'disclosure', text: 'أنت تتحدث مع المساعد الآلي لـ Nyota. يمكن لموظف الانضمام في أي وقت.', at: ago(min(14)) },
       { id: 'f2', role: 'customer', text: 'أرسلت 4000 شلن لأختي ولم تصل بعد', at: ago(min(13)) },
-      { id: 'f3', role: 'ai_agent', author: 'Nyota AI', text: 'التحويل TRF-55102 قيد المعالجة منذ ساعتين. لا يوجد وقت وصول متوقع من البنك الشريك حتى الآن.', at: ago(min(8)), confidence: 0.66, model: 'gw-llm/standard', promptVersion: 'nyota-support@22' },
+      { id: 'f3', role: 'ai_agent', author: 'Nyota AI', text: 'التحويل TRF-55102 قيد المعالجة منذ ساعتين. لا يوجد وقت وصول متوقع من البنك الشريك حتى الآن.', at: ago(min(8)), confidence: 0.66, model: 'gw-llm/balanced', promptVersion: 'nyota-support@22' },
       { id: 'f4', role: 'customer', text: 'أريد التحدث مع شخص من فضلك', at: ago(min(5)) },
       { id: 'f5', role: 'system', kind: 'handover_marker', text: 'Handover · Explicit customer request', at: ago(min(4) + sec(50)) },
       { id: 'f6', role: 'human_agent', author: 'Thandi D.', text: 'Hello Fatima, I’m Thandi. I can see transfer TRF-55102 — I’m raising a trace with the partner bank now.', at: ago(min(3)), status: 'read' },

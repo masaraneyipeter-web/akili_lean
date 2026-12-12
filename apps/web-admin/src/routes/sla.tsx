@@ -7,6 +7,7 @@ import { KV, LockNote, OrgTag, fmtMinutes } from '../components/bits';
 import { FormRow, Section, Slider, SwitchRow, TextRow, ToggleChip } from '../components/form';
 import { Page } from '../components/page';
 import { VersionBar, VersionCell, useVersioned } from '../components/versioning';
+import { SHOW_UNBUILT } from '../lib/live';
 import { useAdmin, useScope } from '../store';
 
 const PRIOS: Priority[] = ['urgent', 'high', 'normal', 'low'];
@@ -57,7 +58,7 @@ export function SlaListPage() {
                   <Td className="text-[13px] tabular text-fg">{fmtMinutes(t('urgent').firstResponseMin)}</Td>
                   <Td className="text-[13px] tabular text-fg">{fmtMinutes(t('normal').resolutionMin)}</Td>
                   <Td className="text-xs text-muted">{p.pauseOn.map((s) => ticketStatusMeta[s].label).join(', ') || 'Never'}</Td>
-                  <Td className={cn('text-right text-[13px] font-medium tabular', p.attainment30d >= 0.9 ? 'text-good' : p.attainment30d >= 0.85 ? 'text-warn' : 'text-critical')}>{Math.round(p.attainment30d * 100)}%</Td>
+                  <Td className={cn('text-right text-[13px] font-medium tabular', p.attainment30d < 0 ? 'text-faint' : p.attainment30d >= 0.9 ? 'text-good' : p.attainment30d >= 0.85 ? 'text-warn' : 'text-critical')}>{p.attainment30d < 0 ? '—' : `${Math.round(p.attainment30d * 100)}%`}</Td>
                   <Td>
                     <VersionCell meta={p.meta} />
                   </Td>
@@ -131,11 +132,15 @@ export function SlaEditorPage() {
         <div className="space-y-4">
           <Section title="Policy" icon={<Timer />}>
             <TextRow label="Name" value={p.name} onChange={(v) => patch({ name: v })} />
-            <FormRow label="Description" htmlFor="sla-desc">
+            {SHOW_UNBUILT && (
+              <FormRow label="Description" htmlFor="sla-desc">
               <Textarea id="sla-desc" rows={2} value={p.description} onChange={(e) => patch({ description: e.target.value })} className="max-w-xl" />
             </FormRow>
+            )}
             <TextRow label="Applies when" hint="Matching condition evaluated when a ticket is created or re-queued." value={p.appliesTo} onChange={(v) => patch({ appliesTo: v })} />
-            <SwitchRow label="Regulated" hint="Regulated policies cannot pause on third-party waits and cannot be auto-closed by silence timers." checked={p.regulated} onChange={(v) => patch({ regulated: v, pauseOn: v ? p.pauseOn.filter((s) => s !== 'pending_third_party') : p.pauseOn })} />
+            {SHOW_UNBUILT && (
+              <SwitchRow label="Regulated" hint="Regulated policies cannot pause on third-party waits and cannot be auto-closed by silence timers." checked={p.regulated} onChange={(v) => patch({ regulated: v, pauseOn: v ? p.pauseOn.filter((s) => s !== 'pending_third_party') : p.pauseOn })} />
+            )}
           </Section>
 
           <Section title="Targets" icon={<AlarmClock />} description="Counted in the business hours of the bound calendar. Priority comes from routing — never raw user input.">
@@ -198,10 +203,13 @@ export function SlaEditorPage() {
                 )}
               </div>
             </FormRow>
-            <SwitchRow label="Customer-waiting clock" hint="Tracks how long the customer has been waiting on us, including while other clocks are paused." checked={p.customerWaiting} onChange={(v) => patch({ customerWaiting: v })} />
+            {SHOW_UNBUILT && (
+              <SwitchRow label="Customer-waiting clock" hint="Tracks how long the customer has been waiting on us, including while other clocks are paused." checked={p.customerWaiting} onChange={(v) => patch({ customerWaiting: v })} />
+            )}
           </Section>
 
-          <Section title="Pause rules" icon={<Pause />} description="Which statuses pause the first-response and resolution clocks.">
+          {SHOW_UNBUILT && (
+            <Section title="Pause rules" icon={<Pause />} description="Which statuses pause the first-response and resolution clocks.">
             <FormRow label="Pause on" hint="Pending statuses require a reason — the anti-gaming invariant cannot be disabled.">
               <div className="flex flex-wrap gap-2">
                 {PAUSABLE.map((s) => {
@@ -218,8 +226,10 @@ export function SlaEditorPage() {
               </LockNote>
             </FormRow>
           </Section>
+          )}
 
-          <Section
+          {SHOW_UNBUILT && (
+            <Section
             title="Warning & breach escalation"
             icon={<BellRing />}
             actions={
@@ -261,10 +271,12 @@ export function SlaEditorPage() {
               ))}
             </ul>
           </Section>
+          )}
         </div>
 
         <aside className="space-y-4 xl:sticky xl:top-16 xl:self-start">
           <ClockPreview policy={p} />
+          {SHOW_UNBUILT && (
           <Card>
             <CardHeader title="Clock behaviour by status" description="Derived from this policy and the lifecycle" />
             <CardBody>
@@ -285,13 +297,14 @@ export function SlaEditorPage() {
               </ul>
             </CardBody>
           </Card>
+          )}
           <Card>
             <CardHeader title="In use" />
             <CardBody>
               <dl className="divide-y divide-border">
                 <KV k="Queues bound">{queues.filter((q) => q.slaPolicyId === p.id).length}</KV>
-                <KV k="Active tickets">{p.activeTickets}</KV>
-                <KV k="Attainment, 30 days">{Math.round(p.attainment30d * 100)}%</KV>
+                <KV k="Active tickets">{p.activeTickets < 0 ? '—' : p.activeTickets}</KV>
+                <KV k="Attainment, 30 days">{p.attainment30d < 0 ? '—' : `${Math.round(p.attainment30d * 100)}%`}</KV>
               </dl>
               <p className="mt-2 flex items-start gap-1.5 text-[11px] text-faint">
                 <Lock className="mt-px size-3 shrink-0" aria-hidden />

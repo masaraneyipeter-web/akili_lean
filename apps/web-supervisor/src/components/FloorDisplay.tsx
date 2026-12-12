@@ -1,4 +1,5 @@
-import { BrandMark, Button, formatDuration, pct, useHotkeys } from '@akili/ui';
+import { BrandMark, Button, useHotkeys } from '@akili/ui';
+import { formatDuration, pct, secs } from '../lib/format';
 import { tenant } from '@akili/testing';
 import { Minimize2 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
@@ -65,7 +66,7 @@ export function FloorDisplay() {
           hint={k.longestQueue?.name ?? 'No one waiting'}
         />
         <KpiTile large label="Service level" value={pct(k.sl)} tone={slTone(k)} hint={`Target ${pct(k.slTarget)}`} spark={sparks.sl} />
-        <KpiTile large label="ASA" value={`${Math.round(k.asa)}s`} tone={asaTone(k.asa)} hint="Messaging queues" />
+        <KpiTile large label="ASA" value={secs(k.asa)} tone={asaTone(k.asa)} hint="Messaging queues" />
         <KpiTile large label="AI active now" value={k.aiActive} hint={`Containment ${pct(k.containment)}`} spark={sparks.aiActive} />
         <KpiTile large label="Handover rate" value={pct(k.handoverRate)} hint={`${k.handovers} to people today`} />
         <KpiTile large label="Abandoned" value={k.abandoned} tone={abandonTone(k.abandonRate)} hint={`${pct(k.abandonRate, 1)} of offered`} />

@@ -2,6 +2,7 @@ import { orgConfigs } from '@akili/testing';
 import { Badge, Button, OrgBadge, Tooltip, cn, toast } from '@akili/ui';
 import { AlertOctagon, Building2, CheckCircle2, Clock, Copy, Lock, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { LIVE } from '../lib/live';
 import { useAdmin } from '../store';
 
 export function useOrg(id?: string) {
@@ -23,7 +24,7 @@ export function OrgTag({ id, className, short }: { id?: string; className?: stri
   return <OrgBadge name={short ? org.short : org.name} color={org.color} className={className} />;
 }
 
-export const orgName = (id?: string) => (!id || id === 'tenant' ? 'Tenant-wide' : orgConfigs.find((o) => o.id === id)?.name ?? id);
+export const orgName = (id?: string) => (!id || id === 'tenant' ? 'Tenant-wide' : (LIVE ? useAdmin.getState().orgs : orgConfigs).find((o) => o.id === id)?.name ?? id);
 
 export type Health = 'pass' | 'warn' | 'fail' | 'pending' | 'off';
 

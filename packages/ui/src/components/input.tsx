@@ -1,4 +1,7 @@
-import { forwardRef, type InputHTMLAttributes, type LabelHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import {
+  Children, cloneElement, forwardRef, isValidElement, useId,
+  type InputHTMLAttributes, type LabelHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes,
+} from 'react';
 import { cn } from '../lib/cn';
 
 const field =
@@ -49,10 +52,16 @@ export function Field({
   htmlFor?: string;
   className?: string;
 }) {
+  // Without an explicit htmlFor, a single control child is linked to the label automatically,
+  // so assistive technology (and tests) find every field by its visible label.
+  const auto = useId();
+  const only = !htmlFor && Children.count(children) === 1 && isValidElement<{ id?: string }>(children) ? children : null;
+  const id = htmlFor ?? (only ? (only.props.id ?? auto) : undefined);
+  const child = only && !only.props.id ? cloneElement(only, { id }) : children;
   return (
     <div className={className}>
-      <Label htmlFor={htmlFor}>{label}</Label>
-      {children}
+      <Label htmlFor={id}>{label}</Label>
+      {child}
       {hint && <p className="mt-1 text-xs text-faint">{hint}</p>}
     </div>
   );

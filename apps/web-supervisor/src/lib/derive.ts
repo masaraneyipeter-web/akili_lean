@@ -1,3 +1,4 @@
+import { LIVE } from '@akili/client';
 import { escalations, type LiveConversation } from '@akili/testing';
 import { occupancyBand } from '@akili/ui';
 import type { LiveAgent, LiveQueue } from '../store/live';
@@ -9,7 +10,8 @@ export const longestWaitSec = (q: LiveQueue, now: number) => (q.waiting > 0 ? Ma
 export const ROUTABLE = new Set(['available', 'on_interaction', 'wrap_up']);
 
 export function queueSlaTone(q: Pick<LiveQueue, 'slaPct' | 'slaTarget'>): Tone {
-  if (q.slaPct >= q.slaTarget) return 'good';
+  // No answered or abandoned item yet today (live mode): nothing to judge, so nothing to flag.
+  if (!Number.isFinite(q.slaPct) || q.slaPct >= q.slaTarget) return 'good';
   if (q.slaPct >= q.slaTarget - 0.05) return 'warn';
   return 'critical';
 }
@@ -37,6 +39,41 @@ export function kpis(queues: LiveQueue[], agents: LiveAgent[], conversations: Li
   const occAvg = routable.length ? routable.reduce((a, x) => a + x.occupancy, 0) / routable.length : 0;
   const alarm = agents.filter((a) => a.occupancy >= 0.85 && a.state !== 'offline' && a.state !== 'offline_forced');
   const aiConvs = conversations.filter((c) => c.mode === 'ai').length;
+  if (LIVE) {
+    // Live mode: ratios are recomputed from summed numerators and denominators; no data is NaN ("—"), and
+    // figures the platform does not measure (CSAT, ASA P90) are NaN too.
+    const ratio = (a: number, b: number) => (b > 0 ? a / b : NaN);
+    const eligibleN = sum(queues, (q) => q.aiEligible);
+    const msgHandledN = sum(msg, (q) => q.handled);
+    const offeredN = sum(queues, (q) => q.offered);
+    return {
+      inQueue: sum(queues, (q) => q.waiting),
+      inQueueMsg: sum(msg, (q) => q.waiting),
+      inQueueEmail: sum(email, (q) => q.waiting),
+      longestSec: longest.sec,
+      longestQueue: longest.queue,
+      emailOldestSec: emailOldest,
+      sl: ratio(sum(queues, (q) => q.slMet ?? 0), sum(queues, (q) => q.slEligible ?? 0)),
+      slTarget: queues[0]?.slaTarget ?? 0.8,
+      asa: ratio(sum(msg, (q) => q.asaSec * q.handled), msgHandledN),
+      asaP90: NaN,
+      aiActive: conversations.filter((c) => c.mode === 'ai').length,
+      containment: ratio(contained, eligibleN),
+      contained,
+      eligible: eligibleN,
+      handoverRate: ratio(handovers, eligibleN),
+      handovers,
+      abandoned,
+      abandonRate: ratio(abandoned, offeredN),
+      offered: offeredN,
+      handled: sum(queues, (q) => q.handled),
+      csat: NaN,
+      csatResponses: 0,
+      occAvg: routable.length ? occAvg : NaN,
+      alarmAgents: alarm,
+      staffed: agents.filter((a) => a.state !== 'offline').length,
+    };
+  }
   return {
     inQueue: sum(queues, (q) => q.waiting),
     inQueueMsg: sum(msg, (q) => q.waiting),
@@ -67,12 +104,13 @@ export function kpis(queues: LiveQueue[], agents: LiveAgent[], conversations: Li
 }
 export type Kpis = ReturnType<typeof kpis>;
 
-export const slTone = (k: Kpis): Tone => (k.sl >= k.slTarget ? 'good' : k.sl >= k.slTarget - 0.05 ? 'warn' : 'critical');
+export const slTone = (k: Kpis): Tone | undefined => (!Number.isFinite(k.sl) ? undefined : k.sl >= k.slTarget ? 'good' : k.sl >= k.slTarget - 0.05 ? 'warn' : 'critical');
 export const waitTone = (sec: number): Tone => (sec > 120 ? 'critical' : sec > 60 ? 'warn' : 'good');
-export const asaTone = (sec: number): Tone => (sec > 60 ? 'critical' : sec > 30 ? 'warn' : 'good');
-export const abandonTone = (rate: number): Tone => (rate > 0.08 ? 'critical' : rate > 0.05 ? 'warn' : 'good');
-export const csatTone = (v: number): Tone => (v >= 0.85 ? 'good' : v >= 0.75 ? 'warn' : 'critical');
+export const asaTone = (sec: number): Tone | undefined => (!Number.isFinite(sec) ? undefined : sec > 60 ? 'critical' : sec > 30 ? 'warn' : 'good');
+export const abandonTone = (rate: number): Tone | undefined => (!Number.isFinite(rate) ? undefined : rate > 0.08 ? 'critical' : rate > 0.05 ? 'warn' : 'good');
+export const csatTone = (v: number): Tone | undefined => (!Number.isFinite(v) ? undefined : v >= 0.85 ? 'good' : v >= 0.75 ? 'warn' : 'critical');
 export const occTone = (v: number): Tone | undefined => {
+  if (!Number.isFinite(v)) return undefined;
   const b = occupancyBand(v).band;
   return b === 'alarm' ? 'critical' : b === 'elevated' ? 'warn' : b === 'target' ? 'good' : undefined;
 };
@@ -156,6 +194,14 @@ export function attention(
 
 /** Customers currently waiting, bucketed by age (messaging) — consistent with depth and longest wait. */
 export function waitBuckets(q: LiveQueue, now: number): { labels: string[]; values: number[] } {
+  if (q.waitSecs) {
+    // Live mode: the platform reports each waiting item's age, so bucket the real values.
+    const labels = isMessaging(q) ? ['< 20 s', '20–60 s', '1–2 min', '2–5 min', '> 5 min'] : ['< 1 h', '1–4 h', '4–8 h', '> 8 h'];
+    const edges = isMessaging(q) ? [20, 60, 120, 300, Infinity] : [3600, 14400, 28800, Infinity];
+    const values = edges.map(() => 0);
+    for (const s of q.waitSecs) values[edges.findIndex((e) => s < e)] += 1;
+    return { labels, values };
+  }
   if (!isMessaging(q)) {
     return { labels: ['< 1 h', '1–4 h', '4–8 h', '> 8 h'], values: [Math.ceil(q.waiting * 0.4), Math.floor(q.waiting * 0.3), Math.max(0, q.waiting - Math.ceil(q.waiting * 0.4) - Math.floor(q.waiting * 0.3) - (q.longestWaitSec > 28800 ? 1 : 0)), q.longestWaitSec > 28800 ? 1 : 0] };
   }

@@ -48,7 +48,25 @@ Build **one deployable**, `services/platform`, in TypeScript on Node 22, against
 ## Consequences
 
 - Fixed infrastructure is roughly **$25–50/month** instead of $1,139/month. Usage (LLM tokens, Meta template messages, email sends) is passed through.
-- One process means one deploy risk surface. Mitigated by a staging environment on the same host, forward-only migrations and daily restore tests.
+- One process means one deploy risk surface. Mitigated by a staging environment on a second small host, forward-only migrations, nightly encrypted backups and a weekly automated restore test (docs/runbooks/backups.md).
 - The voice plane, WFM, QA, gamification and campaigns remain out of scope exactly as Part XV defers them.
 - The kit's agent roster, packet plan and hooks (`docs/kit/claude-config/`) assume 37 services and are **archived, not active**. `CLAUDE.md` at the repository root is rewritten for this footprint and points back here.
 - Revisit this ADR at the first trigger in the table above, or at ten customers, whichever comes first.
+
+## Addendum (build, December 2026): decisions taken while building
+
+These follow from the substitutions above. Each was needed to make the lean footprint work, and none changes a Part 0 name.
+
+1. **Channel credentials.** WhatsApp access tokens are per connection, stored in `app.channel_connection.secret_ciphertext`, encrypted with AES-256-GCM under `AKILI_SECRET_KEY`. They are never returned by the API. Platform-level secrets (the Meta app secret, the inbound email signing secret, SMTP, the Anthropic key) come only from the host's secret file. Rotating `AKILI_SECRET_KEY` means entering the tokens again.
+2. **WhatsApp and email without intermediaries.** WhatsApp uses Meta's Cloud API directly, with no BSP markup. Inbound email arrives through a Cloudflare Email Worker that signs each delivery. Outbound email uses any SMTP relay. Promote to `svc-email` as its own service when a customer needs more than one mailbox provider or an IMAP pull.
+3. **Admin configuration.** `svc-config` keeps a draft, live and superseded history of every object the Admin Console edits (`app.config_version`). Publishing a version writes it onto the operational table in the same transaction. Kinds the platform does not act on yet are stored and versioned, and the console says so.
+4. **Analytics.** `svc-analytics` builds the supervisor floor and the daily report facts on request. It reads only through the owning modules' read-model functions, never their tables. Promote to materialised views at the ClickHouse trigger above.
+5. **Resolution Ledger.** `svc-billing` writes one append-only chain per AI conversation, with the price book and band stamped on it. A verified claim finalises after the 7-day reopen window, and the customer can challenge it or veto it within a bounded allowance (Part 21 §21.5). Closing a conversation for inactivity never counts as a resolution. The AI can close a conversation as resolved only on the customer's own words, and those words are checked against the customer's message.
+6. **Onboarding.** A paying customer is a tenant, created on the host by `provision` (docs/runbooks/deploy.md). There is no self-service sign-up.
+7. **Security hardening after review.** These hold on one shared host and one shared schema:
+   - The running platform connects only as `akili_app` (no BYPASSRLS). The owner credentials exist only in the one-off `migrate` container.
+   - A tenant proves it controls a channel before connecting it. A WhatsApp number needs its own Meta token, which must see the number. Email addresses must be on domains the operator verified for that tenant, or on the platform's inbound domain under the tenant's slug.
+   - Billing counts per tenant, never per organisation: the free allowance, price bands and vetoes. Only customer-visible human messages count as a person taking part.
+   - Staff WebSockets re-check their session every 30 seconds. Sign-out, suspension and a two-factor reset close them at once.
+   - Each two-factor code signs in once. Sign-in is limited per address and per account.
+   - Idempotency keys are scoped to the person and the concrete request.

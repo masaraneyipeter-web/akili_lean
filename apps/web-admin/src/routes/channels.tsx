@@ -8,6 +8,7 @@ import { CopyButton, HealthBadge, LockNote, Mono, OrgTag, type Health } from '..
 import { FormRow, Section, SelectRow, SwitchRow, TextRow } from '../components/form';
 import { Page } from '../components/page';
 import { VersionBar, VersionStatus, useVersioned } from '../components/versioning';
+import { LIVE, SHOW_UNBUILT } from '../lib/live';
 import { useAdmin, useScope } from '../store';
 
 /* ------------------------------------------------------------------ shared */
@@ -40,7 +41,7 @@ function ChannelTabs() {
 function useOrgPicker() {
   const orgs = useAdmin((s) => s.orgs);
   const { orgScope } = useScope();
-  const [org, setOrg] = useState(orgScope !== 'all' ? orgScope : orgs[0].id);
+  const [org, setOrg] = useState(orgScope !== 'all' ? orgScope : orgs[0]?.id ?? '');
   useEffect(() => {
     if (orgScope !== 'all') setOrg(orgScope);
   }, [orgScope]);
@@ -121,7 +122,7 @@ export function ChannelsOverviewPage() {
                         {a ? (
                           <Link to="/channels/whatsapp" className="block">
                             <HealthBadge status={a.status === 'connected' ? 'pass' : a.status === 'onboarding' ? 'pending' : 'off'}>{a.status === 'connected' ? 'Connected' : a.status === 'onboarding' ? 'Meta onboarding' : 'Not connected'}</HealthBadge>
-                            <span className="mt-0.5 block text-xs text-muted">{a.status === 'connected' ? `Quality ${a.qualityRating}` : `${a.onboardingSteps.filter((s) => s.done).length}/${a.onboardingSteps.length} steps`}</span>
+                            <span className="mt-0.5 block text-xs text-muted">{a.status === 'connected' ? (a.qualityRating ? `Quality ${a.qualityRating}` : '') : `${a.onboardingSteps.filter((s) => s.done).length}/${a.onboardingSteps.length} steps`}</span>
                           </Link>
                         ) : (
                           <HealthBadge status="off" />
@@ -220,13 +221,18 @@ function WebChatEditor({ id }: { id: string }) {
                 <Input aria-label="Brand colour hex" value={w.brandColor} onChange={(e) => patch({ brandColor: e.target.value })} className="w-28 font-mono" />
               </div>
             </FormRow>
-            <SelectRow label="Position" value={w.position} onChange={(v) => patch({ position: v })} options={[{ value: 'right', label: 'Bottom right' }, { value: 'left', label: 'Bottom left' }]} />
-            <TextRow label="Launcher label" value={w.launcherLabel} onChange={(v) => patch({ launcherLabel: v })} />
+            {SHOW_UNBUILT && (
+              <SelectRow label="Position" value={w.position} onChange={(v) => patch({ position: v })} options={[{ value: 'right', label: 'Bottom right' }, { value: 'left', label: 'Bottom left' }]} />
+            )}
+            {SHOW_UNBUILT && (
+              <TextRow label="Launcher label" value={w.launcherLabel} onChange={(v) => patch({ launcherLabel: v })} />
+            )}
             <FormRow label="Greeting" htmlFor="wc-greet" hint="Shown above the AI disclosure when the widget opens.">
               <Textarea id="wc-greet" rows={2} value={w.greeting} onChange={(e) => patch({ greeting: e.target.value })} className="max-w-xl" />
             </FormRow>
           </Section>
-          <Section title="Conversation" icon={<MessageCircle />}>
+          {SHOW_UNBUILT && (
+            <Section title="Conversation" icon={<MessageCircle />}>
             <SwitchRow label="Ask for name" checked={w.preChat.name} onChange={(v) => patch({ preChat: { ...w.preChat, name: v } })} />
             <SwitchRow label="Ask for email" checked={w.preChat.email} onChange={(v) => patch({ preChat: { ...w.preChat, email: v } })} />
             <SwitchRow label="Ask for phone" hint="Used to match an existing customer record and to continue on WhatsApp." checked={w.preChat.phone} onChange={(v) => patch({ preChat: { ...w.preChat, phone: v } })} />
@@ -234,6 +240,7 @@ function WebChatEditor({ id }: { id: string }) {
             <SwitchRow label="Post-chat CSAT" checked={w.csat} onChange={(v) => patch({ csat: v })} />
             <SwitchRow label="“Talk to a person” button" hint="Always visible. Requesting a person is handover trigger 2 and is never blocked." checked disabled onChange={() => undefined} after={<Badge tone="outline">Always on</Badge>} />
           </Section>
+          )}
           <Section title="Allowed domains" description="The widget only loads on these origins." icon={<Globe />}>
             <div className="flex flex-wrap gap-2 py-3">
               {w.allowedDomains.map((d) => (
@@ -368,7 +375,9 @@ function WhatsAppEditor({ id }: { id: string }) {
   const done = w.onboardingSteps.filter((s) => s.done).length;
   return (
     <>
-      <VersionBar kind="whatsapp" id={w.id} form={form} dirty={dirty} onReset={reset} />
+      {SHOW_UNBUILT && (
+        <VersionBar kind="whatsapp" id={w.id} form={form} dirty={dirty} onReset={reset} />
+      )}
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
           <Card>
@@ -385,7 +394,7 @@ function WhatsAppEditor({ id }: { id: string }) {
                   <Mono>{w.number}</Mono> · {w.bsp}
                 </div>
               </div>
-              {w.status !== 'connected' && (
+              {!LIVE && w.status !== 'connected' && (
                 <Button
                   size="sm"
                   disabled={checking}
@@ -402,7 +411,7 @@ function WhatsAppEditor({ id }: { id: string }) {
                 </Button>
               )}
             </div>
-            <ol className="grid gap-0 border-t border-border sm:grid-cols-4" aria-label={`Onboarding: ${done} of ${w.onboardingSteps.length} steps complete`}>
+            {w.onboardingSteps.length > 0 && <ol className="grid gap-0 border-t border-border sm:grid-cols-4" aria-label={`Onboarding: ${done} of ${w.onboardingSteps.length} steps complete`}>
               {w.onboardingSteps.map((s, i) => {
                 const current = !s.done && i === done;
                 return (
@@ -415,7 +424,7 @@ function WhatsAppEditor({ id }: { id: string }) {
                   </li>
                 );
               })}
-            </ol>
+            </ol>}
           </Card>
 
           <Card>
@@ -423,10 +432,12 @@ function WhatsAppEditor({ id }: { id: string }) {
               title="Message templates"
               description="Templates are reviewed by Meta. Only approved Utility and Authentication templates are used by AI and agents at MVP."
               actions={
-                <Button size="sm" onClick={() => setSubmit(true)}>
-                  <Plus />
-                  Submit template
-                </Button>
+                LIVE ? undefined : (
+                  <Button size="sm" onClick={() => setSubmit(true)}>
+                    <Plus />
+                    Submit template
+                  </Button>
+                )
               }
             />
             {w.templates.length ? (
@@ -479,13 +490,15 @@ function WhatsAppEditor({ id }: { id: string }) {
                 </div>
               )}
               {w.messagingLimit && <div className="text-xs text-muted">{w.messagingLimit}</div>}
-              <label className="flex items-start justify-between gap-3">
+              {SHOW_UNBUILT && (
+                <label className="flex items-start justify-between gap-3">
                 <span>
                   <span className="block text-[13px] font-medium text-fg">Service conversations only</span>
                   <span className="block text-xs text-muted">Block marketing templates for this number.</span>
                 </span>
                 <input type="checkbox" className="mt-1 size-4 accent-primary" checked={w.serviceOnly} onChange={(e) => patch({ serviceOnly: e.target.checked })} />
               </label>
+              )}
             </CardBody>
           </Card>
         </aside>
@@ -616,7 +629,9 @@ function EmailEditor({ id }: { id: string }) {
   const preview = e.signature.replace('{{agent.first_name}}', 'Wanjiru');
   return (
     <>
-      <VersionBar kind="email" id={e.id} form={form} dirty={dirty} onReset={reset} />
+      {SHOW_UNBUILT && (
+        <VersionBar kind="email" id={e.id} form={form} dirty={dirty} onReset={reset} />
+      )}
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
           <Card>
@@ -638,7 +653,10 @@ function EmailEditor({ id }: { id: string }) {
                       <Mono className="text-[13px]">{a.address}</Mono>
                     </Td>
                     <Td>
-                      <Select aria-label={`Queue for ${a.address}`} value={a.queueId} onChange={(ev) => patch({ addresses: e.addresses.map((x, j) => (j === i ? { ...x, queueId: ev.target.value } : x)) })} className="w-52">
+                      {!SHOW_UNBUILT ? (
+                        <span className="text-[13px] text-fg">{queues.find((q) => q.id === a.queueId)?.name ?? '—'}</span>
+                      ) : (
+                        <Select aria-label={`Queue for ${a.address}`} value={a.queueId} onChange={(ev) => patch({ addresses: e.addresses.map((x, j) => (j === i ? { ...x, queueId: ev.target.value } : x)) })} className="w-52">
                         {queues
                           .filter((q) => q.organizationId === e.organizationId || q.organizationId === 'tenant' || q.id === 'q_general')
                           .map((q) => (
@@ -647,6 +665,7 @@ function EmailEditor({ id }: { id: string }) {
                             </option>
                           ))}
                       </Select>
+                      )}
                     </Td>
                     <Td>{a.verified ? <HealthBadge status="pass">Verified</HealthBadge> : <HealthBadge status="pending">Awaiting first email</HealthBadge>}</Td>
                     <Td className="text-right text-[13px] tabular text-fg">{a.received7d.toLocaleString()}</Td>
@@ -662,7 +681,8 @@ function EmailEditor({ id }: { id: string }) {
             <AddAddress domain={e.domain} onAdd={(address, queueId) => patch({ addresses: [...e.addresses, { address, queueId, verified: false, received7d: 0 }] })} queues={queues.filter((q) => q.organizationId === e.organizationId)} />
           </Card>
 
-          <Section title="Outbound" icon={<Send />}>
+          {SHOW_UNBUILT && (
+            <Section title="Outbound" icon={<Send />}>
             <TextRow label="Reply from" value={e.replyFrom} onChange={(v) => patch({ replyFrom: v })} />
             <FormRow label="Signature" htmlFor="em-sig" hint={<>Placeholders: <Mono>{'{{agent.first_name}}'}</Mono>. Regulatory footers belong here.</>}>
               <div className="grid gap-3 lg:grid-cols-2">
@@ -674,6 +694,7 @@ function EmailEditor({ id }: { id: string }) {
               </div>
             </FormRow>
           </Section>
+          )}
           <LockNote title="AI drafts email replies for approval">
             At MVP the AI never sends email on its own. It drafts a reply that an agent approves, edits or discards (approval-before-send). Every AI-drafted email carries the disclosure footer.
           </LockNote>
@@ -685,10 +706,12 @@ function EmailEditor({ id }: { id: string }) {
               description={<Mono>{e.domain}</Mono>}
               icon={<ShieldCheck />}
               actions={
-                <Button size="xs" onClick={recheck} disabled={checking}>
-                  {checking ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-                  Re-check
-                </Button>
+                LIVE ? undefined : (
+                  <Button size="xs" onClick={recheck} disabled={checking}>
+                    {checking ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+                    Re-check
+                  </Button>
+                )
               }
             />
             <CardBody className="space-y-2">

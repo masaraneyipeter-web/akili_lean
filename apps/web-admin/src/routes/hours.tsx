@@ -51,7 +51,7 @@ export function HoursPage() {
   const cals = useAdmin((s) => s.calendars);
   const { inScope } = useScope();
   const list = cals.filter((c) => inScope(c.organizationId));
-  const [sel, setSel] = useState(list[0]?.id ?? cals[0].id);
+  const [sel, setSel] = useState(list[0]?.id ?? cals[0]?.id ?? '');
   const current = list.find((c) => c.id === sel) ?? list[0];
   useTick(30000);
   return (

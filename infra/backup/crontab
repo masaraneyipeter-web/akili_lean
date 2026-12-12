@@ -1,0 +1,3 @@
+# Times are UTC. Nightly dump at 01:17; restore test every Sunday at 03:41.
+17 1 * * * /opt/akili/backup.sh >> /proc/1/fd/1 2>&1
+41 3 * * 0 /opt/akili/restore-test.sh >> /proc/1/fd/1 2>&1

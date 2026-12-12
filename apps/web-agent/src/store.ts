@@ -18,6 +18,7 @@ import {
   type Ticket,
   type TicketStatus,
 } from '@akili/testing';
+import { LIVE } from '@akili/client';
 import { create } from 'zustand';
 
 export type Degradation = 0 | 1 | 2 | 3 | 4 | 5;
@@ -64,11 +65,12 @@ interface State {
   queued: QueuedAction[];
   wrapUpFor: string | null;
   revealed: Record<string, number>; // field key -> expiry
+  revealedValues: Record<string, string>; // live mode: the value the server returned
 
   setActive: (id: string | null) => void;
   accept: (id: string) => void;
   reject: (id: string, reason: string) => void;
-  send: (id: string, text: string, opts?: { internal?: boolean; template?: boolean }) => void;
+  send: (id: string, text: string, opts?: { internal?: boolean; template?: boolean | { name: string; language: string; params: string[] } }) => void;
   setDraft: (id: string, text: string) => void;
   park: (id: string, reason: string, untilMs: number) => void;
   unpark: (id: string) => void;
@@ -78,10 +80,11 @@ interface State {
   toggleHandover: (id: string, open?: boolean) => void;
   markReviewed: (id: string) => void;
   setDegradation: (l: Degradation) => void;
-  createTicket: (convId: string, subject: string, priority: Ticket['priority']) => Ticket;
+  /** Demo: returns the new ticket. Live: returns null and reports through a toast once the server has it. */
+  createTicket: (convId: string, subject: string, priority: Ticket['priority']) => Ticket | null;
   setTicketStatus: (ticketId: string, status: TicketStatus, reason?: string) => void;
   addTicketEvent: (ticketId: string, kind: 'public' | 'internal', text: string) => void;
-  reveal: (key: string) => void;
+  reveal: (key: string, reason?: string, secret?: string) => void;
   simulateHandover: () => void;
   ingest: (e: BusEvent) => void;
 }
@@ -108,6 +111,7 @@ export const useDesk = create<State>((set, get) => ({
   queued: [],
   wrapUpFor: null,
   revealed: {},
+  revealedValues: {},
 
   setActive: (id) => {
     set({ activeId: id });
@@ -414,8 +418,10 @@ export function urgency(c: Conversation, now: number) {
 }
 
 // hook up the demo bus once
-bus.subscribe((e) => useDesk.getState().ingest(e));
+// The cross-tab demo bus is demo mode only; live mode is driven by the platform socket (live.ts).
+if (!LIVE) bus.subscribe((e) => useDesk.getState().ingest(e));
 export function catchUpFromBus() {
+  if (LIVE) return;
   const log = bus.history();
   const closed = new Set(log.filter((e) => e.type === 'conversation.closed').map((e) => (e as { sessionId: string }).sessionId));
   for (const e of log) {

@@ -2,11 +2,12 @@ import type { AdminUser } from '@akili/testing';
 import { tenantProfile } from '@akili/testing';
 import { Avatar, Badge, Button, Card, Dialog, DialogContent, DialogFooter, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Select, Table, Td, Th, Tr, timeAgo, toast } from '@akili/ui';
 import { useSearch } from '@tanstack/react-router';
-import { Ban, KeyRound, Mail, MoreHorizontal, RotateCcw, Search, ShieldAlert, ShieldCheck, ShieldOff, UserPlus } from 'lucide-react';
+import { Ban, Copy, KeyRound, Link2, Mail, MoreHorizontal, RotateCcw, Search, ShieldAlert, ShieldCheck, ShieldOff, UserPlus } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { OrgTag } from '../components/bits';
 import { ToggleChip } from '../components/form';
 import { Page } from '../components/page';
+import { LIVE } from '../lib/live';
 import { useAdmin, useScope } from '../store';
 
 export function UsersPage() {
@@ -14,6 +15,9 @@ export function UsersPage() {
   const roles = useAdmin((s) => s.roles);
   const orgs = useAdmin((s) => s.orgs);
   const updateUser = useAdmin((s) => s.updateUser);
+  const resendInvite = useAdmin((s) => s.resendInvite);
+  const resetMfa = useAdmin((s) => s.resetMfa);
+  const [confirmReset, setConfirmReset] = useState<AdminUser | null>(null);
   const { orgScope } = useScope();
   const search = useSearch({ strict: false }) as { invite?: string };
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -39,7 +43,11 @@ export function UsersPage() {
   return (
     <Page
       title="Users"
-      description="Everyone who signs in to AKILI for Savanna CX. MFA is required for admin and supervisor roles; users without it cannot sign in until they enrol."
+      description={
+        LIVE
+          ? `Everyone who signs in to AKILI for ${tenantProfile.name}. Two-factor sign-in is optional here: each person turns it on from their account menu.`
+          : 'Everyone who signs in to AKILI for Savanna CX. MFA is required for admin and supervisor roles; users without it cannot sign in until they enrol.'
+      }
       actions={
         <Button size="sm" variant="primary" onClick={() => setInviteOpen(true)}>
           <UserPlus />
@@ -51,10 +59,10 @@ export function UsersPage() {
         <Card className="flex items-center gap-3 px-4 py-3">
           <span className="text-2xl font-semibold tabular text-fg">
             {seats}
-            <span className="text-base font-normal text-muted"> / {tenantProfile.seats}</span>
+            {!LIVE && <span className="text-base font-normal text-muted"> / {tenantProfile.seats}</span>}
           </span>
           <span className="text-xs text-muted">
-            seats in use
+            {LIVE ? 'active or invited' : 'seats in use'}
             <br />
             {users.filter((u) => u.status === 'invited').length} invites pending
           </span>
@@ -62,8 +70,10 @@ export function UsersPage() {
         <Card className="flex items-center gap-3 px-4 py-3">
           {gaps ? <ShieldAlert className="size-6 text-critical" aria-hidden /> : <ShieldCheck className="size-6 text-good" aria-hidden />}
           <span className="text-xs text-muted">
-            <span className="block text-sm font-semibold text-fg">{gaps ? `${gaps} required MFA not enrolled` : 'MFA compliant'}</span>
-            Admin, supervisor and AI-operator roles
+            <span className="block text-sm font-semibold text-fg">
+              {LIVE ? `${users.filter((u) => u.mfa === 'enrolled').length} of ${users.length} use two-factor sign-in` : gaps ? `${gaps} required MFA not enrolled` : 'MFA compliant'}
+            </span>
+            {LIVE ? 'Optional in this deployment' : 'Admin, supervisor and AI-operator roles'}
           </span>
           {gaps > 0 && (
             <Button size="xs" variant="secondary" onClick={() => setMfa('gap')}>
@@ -165,11 +175,17 @@ export function UsersPage() {
                       </MenuTrigger>
                       <MenuContent align="end">
                         {u.status === 'invited' && (
-                          <MenuItem onSelect={() => toast(`Invitation re-sent to ${u.email}`, { tone: 'good' })}>
+                          <MenuItem onSelect={() => (LIVE ? resendInvite(u.id) : toast(`Invitation re-sent to ${u.email}`, { tone: 'good' }))}>
                             <Mail />
-                            Resend invitation
+                            {LIVE ? 'New invitation link' : 'Resend invitation'}
                           </MenuItem>
                         )}
+                        {LIVE ? (
+                          <MenuItem disabled={u.mfa !== 'enrolled'} onSelect={() => setConfirmReset(u)}>
+                            <KeyRound />
+                            {u.mfa === 'enrolled' ? 'Reset two-factor' : 'Two-factor is off'}
+                          </MenuItem>
+                        ) : (
                         <MenuItem
                           onSelect={() => {
                             updateUser(u.id, { mfa: 'not_enrolled' }, [{ field: 'MFA', before: u.mfa, after: 'reset — re-enrol at next sign-in' }], 'user.mfa_reset');
@@ -179,6 +195,7 @@ export function UsersPage() {
                           <KeyRound />
                           Reset MFA
                         </MenuItem>
+                        )}
                         <MenuSeparator />
                         {u.status === 'suspended' ? (
                           <MenuItem
@@ -212,34 +229,59 @@ export function UsersPage() {
         </Table>
       </Card>
       <InviteDialog open={inviteOpen} onOpenChange={setInviteOpen} />
+      {LIVE && <InviteLinkDialog />}
+      <Dialog open={!!confirmReset} onOpenChange={(o) => !o && setConfirmReset(null)}>
+        {confirmReset && (
+          <DialogContent title={`Reset two-factor for ${confirmReset.name}?`} description="Their authenticator stops working and they are signed out everywhere. They can sign in with their password and turn two-factor on again." className="w-[480px]">
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setConfirmReset(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  resetMfa(confirmReset.id);
+                  toast(`Two-factor reset for ${confirmReset.name}`, { body: 'Signed out everywhere.' });
+                  setConfirmReset(null);
+                }}
+              >
+                <KeyRound />
+                Reset and sign out
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
     </Page>
   );
 }
 
 function InviteDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const roles = useAdmin((s) => s.roles);
+  const allRoles = useAdmin((s) => s.roles);
+  // The platform knows three roles (agent, supervisor, admin); custom roles are stored but not assignable yet.
+  const roles = LIVE ? allRoles.filter((r) => r.builtIn) : allRoles;
   const orgs = useAdmin((s) => s.orgs);
   const users = useAdmin((s) => s.users);
   const invite = useAdmin((s) => s.inviteUser);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [roleId, setRoleId] = useState('role_agent');
-  const [sel, setSel] = useState<string[]>(['org_nyota']);
+  const [sel, setSel] = useState<string[]>(() => (LIVE ? orgs.slice(0, 1).map((o) => o.id) : ['org_nyota']));
   const [team, setTeam] = useState('');
   const ids = { n: useId(), e: useId(), r: useId(), t: useId() };
   const role = roles.find((r) => r.id === roleId)!;
   const teams = orgs.filter((o) => sel.includes(o.id)).flatMap((o) => o.businessUnits.flatMap((b) => b.teams));
-  const seatsLeft = tenantProfile.seats - users.filter((u) => u.status !== 'suspended').length;
+  const seatsLeft = LIVE ? Infinity : tenantProfile.seats - users.filter((u) => u.status !== 'suspended').length;
   const valid = name.trim() && /\S+@\S+\.\S+/.test(email) && sel.length > 0;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent title="Invite a user" description={`${seatsLeft} of ${tenantProfile.seats} seats available. The invitation link expires in 72 hours.`} className="w-[560px]">
+      <DialogContent title="Invite a user" description={LIVE ? 'They get a link to choose a password. The link works once and expires in a few days.' : `${seatsLeft} of ${tenantProfile.seats} seats available. The invitation link expires in 72 hours.`} className="w-[560px]">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             if (!valid) return;
             invite({ id: `usr_${Date.now().toString(36)}`, name: name.trim(), initials: name.trim().split(' ').map((p) => p[0]).join('').slice(0, 2).toUpperCase(), email: email.trim(), roleId, orgs: roleId === 'role_tenant_admin' ? ['*'] : sel, teams: team ? [team] : [], mfa: 'pending_invite', status: 'invited', languages: ['en'] });
-            toast(`Invitation sent to ${email.trim()}`, { body: role.mfaRequired ? 'MFA enrolment is required at first sign-in.' : 'They can sign in once they accept.', tone: 'good' });
+            if (!LIVE) toast(`Invitation sent to ${email.trim()}`, { body: role.mfaRequired ? 'MFA enrolment is required at first sign-in.' : 'They can sign in once they accept.', tone: 'good' });
             setName('');
             setEmail('');
             onOpenChange(false);
@@ -305,6 +347,50 @@ function InviteDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
           </DialogFooter>
         </form>
       </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Live mode: the link from the latest invitation, so the admin can pass it on if the email does not arrive. */
+function InviteLinkDialog() {
+  const invite = useAdmin((s) => s.lastInvite);
+  const clear = useAdmin((s) => s.setLastInvite);
+  return (
+    <Dialog open={!!invite} onOpenChange={(o) => !o && clear(null)}>
+      {invite && (
+        <DialogContent
+          title={`Invitation for ${invite.name}`}
+          description={invite.emailed ? `Emailed to ${invite.email}. You can also send them this link yourself.` : `No email was sent from this deployment. Send ${invite.email} this link yourself.`}
+          className="w-[560px]"
+        >
+          <Label htmlFor="invite-link">
+            <span className="inline-flex items-center gap-1.5">
+              <Link2 className="size-3.5" aria-hidden />
+              Invitation link · works once
+            </span>
+          </Label>
+          <div className="flex gap-2">
+            <Input id="invite-link" readOnly value={invite.url} onFocus={(e) => e.currentTarget.select()} className="font-mono text-xs" />
+            <Button
+              variant="secondary"
+              onClick={() => {
+                void navigator.clipboard?.writeText(invite.url).then(
+                  () => toast('Link copied', { tone: 'good' }),
+                  () => toast('Copy the link from the box', { tone: 'warn' }),
+                );
+              }}
+            >
+              <Copy />
+              Copy
+            </Button>
+          </div>
+          <DialogFooter>
+            <Button variant="primary" onClick={() => clear(null)}>
+              Done
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      )}
     </Dialog>
   );
 }

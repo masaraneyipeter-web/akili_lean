@@ -112,6 +112,8 @@ export interface Message {
   internal?: boolean;
   quickReplies?: string[];
   status?: 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
+  /** Why the channel did not deliver it (live mode). */
+  deliveryError?: string;
 }
 
 export interface ToolCall {
@@ -168,12 +170,17 @@ export interface SlaClock {
   pausedAt?: number;
   pauseReason?: string;
   stoppedAt?: number;
+  /** Live mode: the clock runs on a business-hours calendar, and stops for the day at closesAt. */
+  businessHours?: boolean;
+  closesAt?: number;
 }
 
 export interface Conversation {
   id: string;
   workItemId: string;
   channel: Channel;
+  /** The channel connection (live mode: WhatsApp templates are per number). */
+  channelConnectionId?: string;
   customerId: string;
   organizationId: string;
   queue: string;
