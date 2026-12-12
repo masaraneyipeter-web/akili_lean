@@ -153,6 +153,17 @@ Run the same stack with its own `.env` on a second small server (a CX22 is enoug
 
 Backups and restores: [backups.md](backups.md).
 
+### Anthropic spend limit
+
+Set a monthly spend limit on the Anthropic workspace the platform's API key belongs to (Claude Console, Spending > Spend limits), as a backstop above the per-customer AI caps. When that limit, the organisation's limit or the usage tier's monthly cap is reached, or Anthropic reports a billing problem, every model call fails until it is fixed. The platform then:
+
+- hands each conversation to people, with the reason "The AI is paused because the AI provider account reached its monthly spend limit" (or "a billing problem") on the agent's handover card;
+- does not retry the call, and stops calling Anthropic for 10 minutes (`AKILI_LLM_LIMIT_PAUSE_MS`) so every new message goes straight to people, then tries again;
+- shows website visitors no error: they keep chatting and a person answers;
+- logs `llm provider limit reached; ai paused` and emails you (`OPERATOR_EMAIL`) once a day while it lasts.
+
+To fix it, raise the workspace and organisation limits (or fix billing) in the Claude Console. The AI comes back on its own within 10 minutes; restart the platform for it to come back at once. Conversations already handed to people stay with people.
+
 ## Security checklist
 
 - [ ] SSH keys only. Automatic security updates on (`unattended-upgrades`).

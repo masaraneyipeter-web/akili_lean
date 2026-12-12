@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { withTenant, type TenantContext, type Tx } from '../../lib/db';
 import { emit, on, type DispatchedEvent } from '../../lib/events';
-import { BudgetExhausted, complete, llmAvailable, type Block, type MessageParam, type ToolSpec } from '../gw-llm';
+import { BudgetExhausted, ProviderLimitReached, complete, llmAvailable, type Block, type MessageParam, type ToolSpec } from '../gw-llm';
 import { livePrompt, render, type Prompt } from '../svc-aiops';
 import { ensureDisclosure } from '../svc-compliance';
 import { addMessage, closeConversation } from '../svc-conversation';
@@ -170,8 +170,10 @@ async function runTurn(e: DispatchedEvent, log: FastifyBaseLogger) {
       if (step === MAX_STEPS - 1) outcome = { kind: 'fail', reason: 'too_many_steps' };
     }
   } catch (err) {
-    outcome = { kind: 'fail', reason: err instanceof BudgetExhausted ? 'ai_budget_exhausted' : 'ai_error' };
-    if (!(err instanceof BudgetExhausted)) log.error({ err, tenant_id: ctx.tenantId, organization_id: conv.organization_id }, 'ai turn failed');
+    outcome = { kind: 'fail', reason: err instanceof BudgetExhausted ? 'ai_budget_exhausted'
+      : err instanceof ProviderLimitReached ? (err.kind === 'spend_limit' ? 'ai_provider_spend_limit' : 'ai_provider_billing') : 'ai_error' };
+    // Budget and provider limits are expected states, logged where they are detected (gw-llm), not failures.
+    if (!(err instanceof BudgetExhausted) && !(err instanceof ProviderLimitReached)) log.error({ err, tenant_id: ctx.tenantId, organization_id: conv.organization_id }, 'ai turn failed');
   }
 
   // ── 4. Apply, re-checking the conversation has not moved on meanwhile ────────────────────────────
@@ -226,7 +228,7 @@ async function runTurn(e: DispatchedEvent, log: FastifyBaseLogger) {
       }, 'transition');
       return;
     }
-    await handOver(tx, ctx, now, { ...simplePackage(outcome.reason, reasonText(outcome.reason), now), tools: trace }, outcome.reason === 'ai_error' || outcome.reason === 'ai_budget_exhausted' ? 'silent' : 'transition');
+    await handOver(tx, ctx, now, { ...simplePackage(outcome.reason, reasonText(outcome.reason), now), tools: trace }, SILENT.has(outcome.reason) ? 'silent' : 'transition');
   });
 }
 
@@ -270,10 +272,14 @@ const REASONS: Record<string, string> = {
   ai_declined: 'The AI model declined to answer.',
   ai_error: 'The AI assistant had a technical problem.',
   ai_budget_exhausted: 'This month’s AI budget is used up.',
+  ai_provider_spend_limit: 'The AI is paused because the AI provider account reached its monthly spend limit. Please answer this customer.',
+  ai_provider_billing: 'The AI is paused because of a billing problem on the AI provider account. Please answer this customer.',
   ai_unavailable: 'The AI assistant is not available.',
   too_many_steps: 'The AI took too many steps without answering.',
   card_number_in_reply: 'The AI reply was blocked by a guardrail.',
 };
+/** Failures on our side: the customer is not told the AI stepped away, they are simply answered by a person. */
+const SILENT = new Set(['ai_error', 'ai_budget_exhausted', 'ai_provider_spend_limit', 'ai_provider_billing']);
 const reasonText = (code: string) => REASONS[code] ?? 'The AI handed over.';
 
 function simplePackage(reasonCode: Signal | string, reasonTextValue: string, conv: any) {

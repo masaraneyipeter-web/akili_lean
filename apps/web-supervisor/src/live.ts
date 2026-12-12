@@ -171,6 +171,7 @@ const REASON_MAP: Record<string, HandoverReason> = {
   vulnerability: 'compliance_interrupt', complaint: 'compliance_interrupt', legal_or_regulatory: 'compliance_interrupt', fraud_or_safety: 'compliance_interrupt',
   card_number_in_reply: 'compliance_interrupt',
   ai_error: 'tool_failure', ai_unavailable: 'tool_failure', ai_budget_exhausted: 'tool_failure',
+  ai_provider_spend_limit: 'tool_failure', ai_provider_billing: 'tool_failure',
   too_many_steps: 'loop_detected', repeated_failure: 'loop_detected',
   needs_account_action: 'tier3_tool', needs_decision_or_exception: 'tier3_tool',
 };
