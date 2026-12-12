@@ -4,6 +4,7 @@ import { buildApp } from '../src/app';
 import { closePool } from '../src/lib/db';
 import { setHumanCheckVerifier, type HumanCheckInput } from '../src/modules/gw-channel/turnstile';
 import { routeTenant } from '../src/modules/svc-routing';
+import { setHumanCheckWidget } from '../src/set-human-check-widget';
 import { ownerClient, seedOrg, seedTenant, type SeededOrg } from './fixtures';
 
 /** The first live loop: a website visitor chats, routing offers it, an agent accepts and replies, the visitor sees it. */
@@ -140,7 +141,7 @@ describe('web chat → agent desktop', () => {
       const good = await start('tok-good');
       expect(good.statusCode).toBe(201);
       expect(good.json().aiLed).toBe(true);
-      expect(seen.at(-1)).toMatchObject({ token: 'tok-good', allowedHosts: ['shop.example'] });
+      expect(seen.at(-1)).toMatchObject({ token: 'tok-good', allowedHosts: ['shop.example'], secret: 'test-secret' });
 
       answer = 'unavailable';
       const down = await start('tok-any');
@@ -154,5 +155,49 @@ describe('web chat → agent desktop', () => {
       await c.end();
     }
     expect((await app.inject({ method: 'GET', url: `/v1/widget/config?key=${key}` })).json().humanCheckSiteKey).toBeNull();
+  });
+
+  it('uses the Turnstile widget the operator assigned the customer, with that widget\'s secret', async () => {
+    const c = await ownerClient();
+    const slug = (await c.query(`select slug from platform.tenant where id = $1`, [org.tenantId])).rows[0].slug as string;
+    process.env.TURNSTILE_SITE_KEY = 'site-default';
+    process.env.TURNSTILE_SECRET_KEY = 'secret-default';
+    process.env.TURNSTILE_WIDGETS = 'w2=site-w2:secret-w2, w3=site-w3:secret-w3';
+    const seen: HumanCheckInput[] = [];
+    setHumanCheckVerifier(async (i) => { seen.push(i); return 'ok'; });
+    const siteKey = async (k: string) => (await app.inject({ method: 'GET', url: `/v1/widget/config?key=${k}` })).json().humanCheckSiteKey;
+    const start = () => app.inject({ method: 'POST', url: '/v1/widget/sessions', payload: { key, visitorId: `v-${Math.random()}`, humanToken: 't' } });
+    const otherKey = (await c.query(`select public_key from app.channel_connection where id = $1`, [other.rows.channel_connection])).rows[0].public_key;
+    try {
+      expect(await siteKey(key)).toBe('site-default');
+
+      await expect(setHumanCheckWidget(process.env.OWNER_DATABASE_URL!, slug, 'nope')).rejects.toThrow(/no Turnstile widget named "nope"/);
+      await setHumanCheckWidget(process.env.OWNER_DATABASE_URL!, slug, 'w3');
+      expect(await siteKey(key)).toBe('site-w3');
+      expect(await siteKey(otherKey)).toBe('site-default'); // another customer keeps its own widget
+      expect((await start()).statusCode).toBe(201);
+      expect(seen.at(-1)?.secret).toBe('secret-w3');
+
+      // The assigned widget removed from the environment: the default widget, not no check at all.
+      process.env.TURNSTILE_WIDGETS = 'w2=site-w2:secret-w2';
+      expect(await siteKey(key)).toBe('site-default');
+      expect((await start()).statusCode).toBe(201);
+      expect(seen.at(-1)?.secret).toBe('secret-default');
+
+      // Without the legacy pair, the first listed widget is the default.
+      delete process.env.TURNSTILE_SITE_KEY;
+      delete process.env.TURNSTILE_SECRET_KEY;
+      expect(await siteKey(otherKey)).toBe('site-w2');
+
+      await setHumanCheckWidget(process.env.OWNER_DATABASE_URL!, slug, 'default');
+      expect((await c.query(`select human_check_widget from platform.tenant where id = $1`, [org.tenantId])).rows[0].human_check_widget).toBeNull();
+    } finally {
+      delete process.env.TURNSTILE_SITE_KEY;
+      delete process.env.TURNSTILE_SECRET_KEY;
+      delete process.env.TURNSTILE_WIDGETS;
+      setHumanCheckVerifier(null);
+      await c.query(`update platform.tenant set human_check_widget = null where id = $1`, [org.tenantId]);
+      await c.end();
+    }
   });
 });
