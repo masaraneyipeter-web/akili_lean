@@ -1,4 +1,4 @@
-import { CONFIG_KINDS, ConfigWriteRequest, PROJECTED_KINDS, type ConfigKind } from '@akili/contracts';
+import { CONFIG_KINDS, ConfigWriteRequest, DEFAULT_MODEL_ROUTE, MODEL_ROUTES, PROJECTED_KINDS, type ConfigKind } from '@akili/contracts';
 import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { systemQuery, withTenant, type TenantContext, type Tx } from '../../lib/db';
@@ -142,7 +142,7 @@ const PROJECTORS: Partial<Record<ConfigKind, Projector>> = {
                     on conflict (id) do update set name = excluded.name, persona_name = excluded.persona_name, disclosure_text = excluded.disclosure_text,
                       model_route = excluded.model_route, handover_threshold = excluded.handover_threshold, confident_threshold = excluded.confident_threshold,
                       channels = excluded.channels, monthly_budget_usd = excluded.monthly_budget_usd, status = excluded.status, version = app.ai_agent.version + 1`,
-      [id, ctx.tenantId, org, p.name, p.disclosure, ['economy', 'standard', 'premium'].includes(p.modelRoute) ? p.modelRoute : 'standard',
+      [id, ctx.tenantId, org, p.name, p.disclosure, (MODEL_ROUTES as readonly string[]).includes(p.modelRoute) ? p.modelRoute : DEFAULT_MODEL_ROUTE,
         threshold, Math.max(threshold, Number(p.thresholds?.tool ?? 0.75)), channels, Math.max(0, Number(p.monthlyBudgetUsd ?? 0)), status]);
     // A live agent answers the organisation's web chat: point widgets that have none at it.
     if (status === 'live' && channels.includes('web_chat'))

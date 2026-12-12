@@ -64,6 +64,13 @@ export async function eligibleUser(tx: Tx, userId: string, organizationId: strin
                           where u.id = $1 and u.status = 'active'`, [userId, organizationId])).rows[0] ?? null;
 }
 
+/** The tenant's name (its root organisation) and its active admins' addresses, for operator notices. Needs a tenant-wide context. */
+export async function tenantContacts(tx: Tx): Promise<{ name: string; adminEmails: string[] }> {
+  const name = (await tx.query(`select name from app.organization where is_root limit 1`)).rows[0]?.name ?? 'Your workspace';
+  const admins = (await tx.query(`select email from app.app_user where role = 'admin' and status = 'active' order by email`)).rows.map((r) => r.email as string);
+  return { name, adminEmails: admins };
+}
+
 export function registerIdentity(app: FastifyInstance) {
   app.post('/v1/auth/login', async (req, reply) => {
     if (!rateLimit(`login:${req.ip}`, 10)) throw new ApiError(429, 'rate_limited', 'Too many sign-in attempts. Wait a minute.');

@@ -1,4 +1,4 @@
-import { LIVE } from '@akili/client';
+import { SHOW_UNBUILT } from './lib/unbuilt';
 import { createHashHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { NotAvailablePage } from './components/common';
 import { Shell } from './components/Shell';
@@ -11,9 +11,12 @@ import { OverviewPage } from './routes/overview';
 import { QueuesPage } from './routes/queues';
 import { ReportsPage } from './routes/reports';
 
-/** Live mode: pages with no backend yet say so instead of showing demo records. */
+/**
+ * Screens not built yet: left out of the navigation and, if opened directly, they say so, in live mode and in the
+ * demo alike, so the demo shows what a customer actually gets. Flip SHOW_UNBUILT once one is built.
+ */
 const live = <P,>(page: () => P, title: string, description: string, detail: string) =>
-  LIVE ? () => <NotAvailablePage title={title} description={description} detail={detail} /> : page;
+  SHOW_UNBUILT ? page : () => <NotAvailablePage title={title} description={description} detail={detail} />;
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 

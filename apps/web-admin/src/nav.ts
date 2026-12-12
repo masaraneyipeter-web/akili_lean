@@ -1,4 +1,5 @@
 import type { NavItem } from '@akili/ui';
+import { SHOW_UNBUILT } from './lib/live';
 import {
   Award,
   BookOpen,
@@ -32,7 +33,7 @@ import {
 
 export type AdminNavItem = NavItem & { keywords?: string; v1?: boolean };
 
-export const nav: AdminNavItem[] = [
+const allNav: AdminNavItem[] = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, section: 'Overview', keywords: 'home setup checklist health usage' },
   { to: '/readiness', label: 'Environment check', icon: MonitorCheck, section: 'Overview', keywords: 'readiness browser chrome ram screen network pre-sales' },
 
@@ -71,3 +72,12 @@ export const nav: AdminNavItem[] = [
   { to: 'v1:gamification', label: 'Gamification', icon: Gauge, section: 'Coming in V1', v1: true },
   { to: 'v1:portal', label: 'Customer portal', icon: UserRound, section: 'Coming in V1', v1: true },
 ];
+
+/**
+ * Screens the platform does not act on yet. They are left out of the console, in live mode and in the demo (their
+ * routes show "not available"), so nobody is offered a setting that changes nothing. See SHOW_UNBUILT.
+ */
+export const UNBUILT = ['/readiness', '/roles', '/statuses', '/fields', '/ai/tools', '/ai/handover', '/ai/guardrails', '/ai/languages',
+  '/ai/evaluations', '/workflows', '/features'];
+
+export const nav: AdminNavItem[] = SHOW_UNBUILT ? allNav : allNav.filter((n) => !n.v1 && !UNBUILT.includes(n.to));

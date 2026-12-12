@@ -2,6 +2,20 @@
 
 This runbook covers connecting a customer's WhatsApp number and support email address to AKILI. Web chat needs no setup beyond pasting the snippet that `GET /v1/channels` returns.
 
+## Web chat: bot check (Cloudflare Turnstile, free)
+
+The chat widget asks Cloudflare Turnstile whether a visitor is a person before a chat starts, so a script cannot open chats in bulk and spend a customer's AI budget. Most visitors never see it; a few get a one-click check above the chat panel.
+
+1. In Cloudflare, go to *Turnstile → Add widget*, mode **Managed**. Add every customer website hostname that will carry the widget (for example `shop.acme.example`). The free plan allows up to 10 hostnames per widget; create a second widget, and a second platform, only if you outgrow that.
+2. Put the two keys in the host's `.env` as `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`, then `docker compose --env-file .env up -d platform`. Without them the platform logs a warning at start and the widget runs with no bot check.
+3. When you onboard a customer, add their website hostname to the Turnstile widget. In the Admin Console, set the widget's **allowed domains** to the same sites: a token solved on any other site is refused.
+4. If the customer's website sends a Content-Security-Policy, it must allow `https://challenges.cloudflare.com` in `script-src` and `frame-src`.
+
+How it behaves:
+- No token, or a token Cloudflare rejects: the chat does not start (`human_check_required` / `human_check_failed`). The visitor's message is kept in the widget and they are asked to reload.
+- Cloudflare unreachable: the chat still starts, but with people only and no AI, so an outage neither locks customers out nor opens the AI budget. The platform logs `turnstile unavailable`.
+- An open chat is not checked again; a new chat is.
+
 ## WhatsApp (Meta WhatsApp Cloud API, direct)
 
 AKILI talks to Meta directly, with no BSP in between, so there is no per-message markup:

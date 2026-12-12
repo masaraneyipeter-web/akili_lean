@@ -75,12 +75,14 @@ The fixed cost is about **€8–12 a month** before AI and messaging usage.
 
 6. **Watch it from outside.** Add a free uptime check (for example UptimeRobot or Better Stack) on `https://<domain>/healthz`, alerting your phone.
 
+7. **Test every outside service for real** before the first customer: work through [first-deploy.md](first-deploy.md). Turnstile, email, WhatsApp, the AI routes and backups were tested only against stand-ins during development.
+
 ## Onboarding a paying customer
 
 Each customer is a tenant. One command creates a working tenant: a brand organisation, 24/7 hours, a default SLA policy, a "General" queue, a web chat widget, an AI agent in draft, dispositions, and an invitation for their first admin.
 
 ```bash
-docker compose --env-file .env run --rm migrate node dist/provision.js --slug acme --name "Acme Ltd" --admin-email ops@acme.example --admin-name "Jane Doe" --brand "Acme" --timezone Africa/Nairobi --email-domain acme.example
+docker compose --env-file .env run --rm migrate node dist/provision.js --slug acme --name "Acme Ltd" --admin-email ops@acme.example --admin-name "Jane Doe" --brand "Acme" --timezone Africa/Nairobi --email-domain acme.example --ai-cap 50
 ```
 
 It prints JSON with:
@@ -89,6 +91,12 @@ It prints JSON with:
 - `embed`: the `<script>` tag for the customer's website.
 
 It runs in the one-off `migrate` container because only that container holds the database owner's password; the running platform never does.
+
+`--ai-cap` is the customer's monthly AI spending cap in USD, across all its organisations (default 50). It sits above the per-organisation budgets their admin sets in the console, and their admin cannot raise it. When it is reached, new conversations go straight to people until the month turns (the platform logs `tenant ai cap reached`). At 80% and again at 100% the platform emails you (`OPERATOR_EMAIL`) and the customer's active admins, once each per month. Price the cap into the customer's plan. To change it:
+
+```bash
+docker compose --env-file .env run --rm migrate node dist/set-ai-cap.js --slug acme --usd 120
+```
 
 `--email-domain` (repeatable) marks a domain as verified for this tenant, so their admin can connect support addresses on it and send replies from it. Verify it first: the customer adds a TXT record you give them (for example `akili-verify=<slug>`), and you check it with `dig +short TXT acme.example`. Without a verified domain a tenant can still use `<slug>@` or `<slug>-anything@` on your own inbound domain (`EMAIL_INBOUND_DOMAIN`). To verify a domain later:
 
@@ -103,8 +111,18 @@ Then the customer's admin, in the Admin Console (`https://<domain>/admin/`):
 1. Accepts the invitation and sets a password.
 2. Invites their agents and supervisors (*Users*). Each gets an email with their own link.
 3. Adds knowledge articles (*Knowledge*). The AI answers only from published articles.
-4. Reviews the AI agent (*AI agents*): name, disclosure, budget, model route, confidence threshold. Then sets it live and publishes. Until then, every chat goes straight to people.
+4. Reviews the AI agent (*AI agents*): name, disclosure, budget, model route (balanced by default; premium costs about twice as much), confidence threshold. The console shows only settings the platform acts on; screens such as guardrails, workflows and roles are not built yet and are hidden. Then sets it live and publishes. Until then, every chat goes straight to people.
 5. Sets the widget's allowed domains and colours (*Channels → Web chat*), then pastes the snippet on their site.
+
+**Before they paste the snippet, you (the operator) add their website to Turnstile**, or no chat can start on it:
+
+1. In Cloudflare, open *Turnstile*, then the AKILI widget, then *Settings*.
+2. Under *Hostnames*, add each hostname that will carry the chat, exactly as visitors see it (for example both `acme.example` and `www.acme.example` if the chat is on both). Save. The free plan allows 10 hostnames per widget.
+3. Check that the customer's allowed domains in the Admin Console list the same sites.
+4. If their site sends a Content-Security-Policy, ask them to allow `https://challenges.cloudflare.com` in `script-src` and `frame-src`.
+5. Open their site and start a test chat. If the chat panel asks the visitor to reload, the hostname is missing from Turnstile.
+
+See [channels.md](channels.md) → *Web chat: bot check* for how the check behaves.
 
 WhatsApp numbers and support email addresses are connected as described in [channels.md](channels.md).
 
@@ -140,6 +158,7 @@ Backups and restores: [backups.md](backups.md).
 - [ ] SSH keys only. Automatic security updates on (`unattended-upgrades`).
 - [ ] Only ports 22, 80 and 443 open. Postgres and the platform are reachable only inside Docker's network.
 - [ ] `infra/.env` is `chmod 600`, never committed, and its values are also stored in a password manager.
+- [ ] You know how customers are kept apart and where the owner password lives: [tenant-isolation.md](tenant-isolation.md).
 - [ ] Admins turn on two-factor sign-in (TOTP): account menu → "Turn on two-factor sign-in". A person who loses their phone is reset by an admin (`POST /v1/users/:id/mfa/reset`, which also signs them out everywhere).
 - [ ] Every customer's admin has their own account. Never share accounts.
 - [ ] The weekly restore test has passed in the last 7 days (`docker compose logs backup | grep restore`).

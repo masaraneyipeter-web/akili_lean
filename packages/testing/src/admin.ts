@@ -951,7 +951,7 @@ export const aiAgents: AiAgentConfig[] = [
   {
     id: 'ai_nyota', name: 'Nia', organizationId: 'org_nyota',
     persona: 'Nia is Nyota Pay’s support assistant. Calm, precise and brief. Explains money movements in plain language, never speculates about a transaction it has not looked up, and always offers a person when the customer is worried about fraud.',
-    tone: 'warm', modelRoute: 'gw-llm/standard', fallbackRoute: 'gw-llm/economy', promptName: 'nyota-support', pinnedVersion: 22,
+    tone: 'warm', modelRoute: 'gw-llm/balanced', fallbackRoute: '', promptName: 'nyota-support', pinnedVersion: 22,
     promptVersions: [
       PV(23, 1, 'Tunde Bakare', 'Shorter dispute intake; asks for transaction date before amount', 'pass'),
       PV(22, 9, 'Tunde Bakare', 'Provisional-credit explanation aligned with DSP-4 §2', 'pass'),
@@ -976,7 +976,7 @@ export const aiAgents: AiAgentConfig[] = [
   {
     id: 'ai_baobab', name: 'Baraka', organizationId: 'org_baobab',
     persona: 'Baraka helps Baobab Home Store customers track orders, change delivery details and start returns. Friendly, uses Swahili when the customer does, keeps messages short for WhatsApp.',
-    tone: 'warm', modelRoute: 'gw-llm/standard', fallbackRoute: 'gw-llm/economy', promptName: 'baobab-commerce', pinnedVersion: 14,
+    tone: 'warm', modelRoute: 'gw-llm/balanced', fallbackRoute: '', promptName: 'baobab-commerce', pinnedVersion: 14,
     promptVersions: [
       PV(15, 2, 'Tunde Bakare', 'Proactive delivery-window offer on delayed orders', 'fail'),
       PV(14, 12, 'Tunde Bakare', 'Swahili code-switching follows the customer', 'pass'),
@@ -995,7 +995,7 @@ export const aiAgents: AiAgentConfig[] = [
   {
     id: 'ai_mlima', name: 'Mlima Assist', organizationId: 'org_mlima',
     persona: 'Mlima Assist answers policy and claim-status questions for Mlima Insurance customers. Formal and careful; never states cover or claim outcomes without a policy lookup; hands over all complaints.',
-    tone: 'formal', modelRoute: 'gw-llm/standard', fallbackRoute: 'gw-llm/economy', promptName: 'mlima-policy', pinnedVersion: 9,
+    tone: 'formal', modelRoute: 'gw-llm/balanced', fallbackRoute: '', promptName: 'mlima-policy', pinnedVersion: 9,
     promptVersions: [
       PV(10, 0.2, 'Tunde Bakare', 'Claim-status phrasing reviewed by Mlima compliance', 'running'),
       PV(9, 15, 'Tunde Bakare', 'Address-change flow quotes premium impact first', 'pass'),
@@ -1535,7 +1535,7 @@ export const ledgerLines: LedgerLine[] = (() => {
       conversationId: `cnv_${(0x4f00 + i * 13).toString(36)}`,
       ticketId: classification === 'assisted' || channel === 'email' ? `tkt_${3200 + Math.floor(i / 2)}` : undefined,
       aiAgent: o.agent, aiAgentVersion: o.agentV, promptVersion: o.prompt, verifierVersion: 'verifier@5 · suite@7',
-      model: r() < 0.93 ? 'gw-llm/standard' : 'gw-llm/economy',
+      model: r() < 0.93 ? 'gw-llm/balanced' : 'gw-llm/economy',
       tokensIn, tokensOut, tokensCached, ourCostUsd: cost,
       rateUsd: classification === 'verified' ? (verifiedCount <= 5000 ? 0.15 : 0.12) : 0,
       tierBand: classification === 'verified' ? band : '—',

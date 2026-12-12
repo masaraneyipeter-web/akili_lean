@@ -1,9 +1,9 @@
 import type { FieldChange, VersionEntry, VersionMeta } from '@akili/testing';
 import { Badge, Button, Dialog, DialogContent, DialogFooter, Input, Label, cn, timeAgo, dateTime, toast } from '@akili/ui';
-import { Archive, CheckCircle2, CircleDot, GitCommitVertical, History, Loader2, RotateCcw, Rocket, Save, Undo2, Zap } from 'lucide-react';
+import { CheckCircle2, CircleDot, GitCommitVertical, History, Loader2, RotateCcw, Rocket, Save, Undo2, Zap } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { diffEntities, stripMeta } from '../lib/diff';
-import { LIVE, isStoredOnly, liveWrites } from '../lib/live';
+import { LIVE, liveWrites } from '../lib/live';
 import { useAdmin, type EntityOf, type Kind } from '../store';
 
 /* ------------------------------------------------------------------ hook */
@@ -152,12 +152,6 @@ export function VersionBar<K extends Kind>({
           </Button>
         </div>
       </div>
-      {isStoredOnly(kind) && (
-        <p className="mt-2 flex items-center gap-1.5 text-xs text-muted">
-          <Archive className="size-3.5 shrink-0" aria-hidden />
-          Saved and versioned, but this deployment does not act on this setting yet.
-        </p>
-      )}
       <PublishDialog
         open={publishOpen}
         onOpenChange={setPublishOpen}
@@ -205,9 +199,7 @@ export function PublishDialog<K extends Kind>({
         title={`Publish version ${version}`}
         description={
           LIVE
-            ? isStoredOnly(kind)
-              ? 'Stored as the live version and recorded in the audit log. This deployment does not act on this setting yet.'
-              : 'Takes effect as soon as it is saved. No deployment. Recorded in the audit log.'
+            ? 'Takes effect as soon as it is saved. No deployment. Recorded in the audit log.'
             : 'Takes effect in seconds across cell eu-1. No deployment, no engineering involvement. Recorded in the audit log.'
         }
         className="w-[560px]"

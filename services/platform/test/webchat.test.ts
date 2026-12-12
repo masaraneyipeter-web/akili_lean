@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { closePool } from '../src/lib/db';
+import { setHumanCheckVerifier, type HumanCheckInput } from '../src/modules/gw-channel/turnstile';
 import { routeTenant } from '../src/modules/svc-routing';
 import { ownerClient, seedOrg, seedTenant, type SeededOrg } from './fixtures';
 
@@ -109,5 +110,49 @@ describe('web chat → agent desktop', () => {
     expect(res.statusCode).toBe(403);
     const ok = await app.inject({ method: 'PUT', url: '/v1/me/state', cookies: { akili_session: org.token }, headers: { 'x-akili-client': '1' }, payload: { state: 'break' } });
     expect(ok.statusCode).toBe(200);
+  });
+
+  it('requires a Turnstile pass to start a chat when the keys are set, and opens without AI if Cloudflare is down', async () => {
+    const c = await ownerClient();
+    await c.query(`update app.channel_connection set config = config || jsonb_build_object('aiAgentId', $2::text, 'allowedOrigins', jsonb_build_array('https://shop.example'))
+                   where id = $1`, [org.rows.channel_connection, org.rows.ai_agent]);
+    process.env.TURNSTILE_SITE_KEY = '1x00000000000000000000AA';
+    process.env.TURNSTILE_SECRET_KEY = 'test-secret';
+    const seen: HumanCheckInput[] = [];
+    let answer: 'ok' | 'invalid' | 'unavailable' = 'ok';
+    setHumanCheckVerifier(async (i) => { seen.push(i); return answer; });
+    const origin = { origin: 'https://shop.example' };
+    const start = (humanToken?: string) => app.inject({ method: 'POST', url: '/v1/widget/sessions', headers: origin,
+      payload: { key, name: 'Kofi', visitorId: `v-${Math.random()}`, humanToken } });
+    try {
+      expect((await app.inject({ method: 'GET', url: `/v1/widget/config?key=${key}`, headers: origin })).json().humanCheckSiteKey).toBe('1x00000000000000000000AA');
+
+      const none = await start();
+      expect(none.statusCode).toBe(403);
+      expect(none.json().error.code).toBe('human_check_required');
+
+      answer = 'invalid';
+      const bad = await start('tok-bad');
+      expect(bad.statusCode).toBe(403);
+      expect(bad.json().error.code).toBe('human_check_failed');
+
+      answer = 'ok';
+      const good = await start('tok-good');
+      expect(good.statusCode).toBe(201);
+      expect(good.json().aiLed).toBe(true);
+      expect(seen.at(-1)).toMatchObject({ token: 'tok-good', allowedHosts: ['shop.example'] });
+
+      answer = 'unavailable';
+      const down = await start('tok-any');
+      expect(down.statusCode).toBe(201);
+      expect(down.json().aiLed).toBe(false); // people only: no AI spend while the check cannot run
+    } finally {
+      delete process.env.TURNSTILE_SITE_KEY;
+      delete process.env.TURNSTILE_SECRET_KEY;
+      setHumanCheckVerifier(null);
+      await c.query(`update app.channel_connection set config = config - 'aiAgentId' - 'allowedOrigins' where id = $1`, [org.rows.channel_connection]);
+      await c.end();
+    }
+    expect((await app.inject({ method: 'GET', url: `/v1/widget/config?key=${key}` })).json().humanCheckSiteKey).toBeNull();
   });
 });

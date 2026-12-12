@@ -93,7 +93,7 @@ Open http://localhost:4300. The hub links every app and has a **Reset the demo**
    - The reply appears in the customer's chat.
 6. Create a ticket from the conversation. Pending statuses pause the SLA clock, and each pause records a reason.
 7. Wrap up with `Ctrl+Shift+W`. The AI proposes the disposition and you accept it with one keystroke. The customer is then asked for feedback.
-8. **Supervisor.** Show the live wallboard, the occupancy alarm at 85%, live AI conversations and the approvals queue.
+8. **Supervisor.** Show the live wallboard, the occupancy alarm at 85%, live AI conversations and the queues.
 9. **Admin Console.** Show queues, SLA policies, the AI agent and its tools, and language tiers, all versioned.
 10. Show yesterday's reconciled numbers in the reports and the Resolution Ledger.
 

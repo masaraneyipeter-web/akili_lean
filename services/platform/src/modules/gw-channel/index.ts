@@ -1,4 +1,4 @@
-import { timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { config } from '../../lib/config';
@@ -13,6 +13,7 @@ import { resolveCustomer, type IdentityKind } from '../svc-customer';
 import { realtime } from '../svc-realtime';
 import { redactCardNumbers } from '../svc-guardrail';
 import { enqueueWork } from '../svc-routing';
+import { humanCheckEnabled, verifyHuman } from './turnstile';
 
 /**
  * gw-channel: the canonical message envelope for every digital channel (Part 0 §0.5, D3).
@@ -122,6 +123,8 @@ const StartSession = z.object({
   email: z.string().email().max(200).optional(),
   language: z.string().max(10).optional(),
   visitorId: z.string().min(8).max(64).optional(),
+  /** Cloudflare Turnstile token, required when the platform has Turnstile keys. */
+  humanToken: z.string().min(1).max(2048).optional(),
 });
 const SendText = z.object({ text: z.string().trim().min(1).max(4000), clientId: z.string().max(64).optional() });
 
@@ -134,7 +137,8 @@ export function registerChannel(app: FastifyInstance) {
     checkOrigin(req, w);
     const c = w.config;
     return { brandName: c.brandName ?? 'Support', accent: c.accent ?? '#0b6e64', greeting: c.greeting ?? 'Hi! How can we help today?',
-      aiEnabled: !!c.aiAgentId, languages: c.languages ?? ['en'], quickReplies: c.quickReplies ?? [] };
+      aiEnabled: !!c.aiAgentId, languages: c.languages ?? ['en'], quickReplies: c.quickReplies ?? [],
+      humanCheckSiteKey: humanCheckEnabled() ? config.turnstileSiteKey() : null };
   });
 
   /** Starts (or resumes) a chat. A returning visitor with an open conversation gets the same one back. */
@@ -146,6 +150,19 @@ export function registerChannel(app: FastifyInstance) {
     // Across all visitors of one widget: a flood from many addresses cannot open unlimited chats (and AI spend).
     if (!rateLimit(`widget-session-key:${w.connectionId}`, WIDGET_SESSIONS_PER_MIN))
       return reply.code(429).send({ error: { code: 'rate_limited', message: 'This chat is very busy. Try again in a minute.' } });
+    // Turnstile: a token that fails is refused. If Cloudflare cannot be reached, the chat still opens, but with
+    // people only (no AI), so an outage there neither locks customers out nor opens the AI budget to scripts.
+    let aiAllowed = true;
+    if (humanCheckEnabled()) {
+      if (!body.humanToken) throw forbidden('Please confirm you are a person to start a chat', 'human_check_required');
+      const allowedHosts = ((w.config.allowedOrigins ?? []) as string[]).map((o) => { try { return new URL(o).hostname; } catch { return ''; } }).filter(Boolean);
+      const check = await verifyHuman({ token: body.humanToken, ip: req.ip, idempotencyKey: randomUUID(), allowedHosts });
+      if (check === 'invalid') throw forbidden('We could not confirm you are a person. Please try again.', 'human_check_failed');
+      if (check === 'unavailable') {
+        aiAllowed = false;
+        req.log.warn({ tenant_id: w.tenantId, organization_id: w.organizationId }, 'turnstile unavailable: chat opened without AI');
+      }
+    }
     const ctx: TenantContext = { tenantId: w.tenantId, orgIds: [w.organizationId] };
     const visitorId = body.visitorId ?? ulid();
     const conv = await withTenant(ctx, async (tx) => {
@@ -154,7 +171,7 @@ export function registerChannel(app: FastifyInstance) {
                                     order by created_at desc limit 1`, [w.connectionId, cust.id])).rows[0];
       if (open) return open;
       return createConversation(tx, ctx, { organizationId: w.organizationId, customerId: cust.id, channel: 'web_chat', connectionId: w.connectionId,
-        queueId: w.defaultQueueId, aiLed: !!w.config.aiAgentId, language: body.language ?? null });
+        queueId: w.defaultQueueId, aiLed: !!w.config.aiAgentId && aiAllowed, language: body.language ?? null });
     });
     return reply.code(201).send({ conversationId: conv.id, visitorId, token: visitorToken(body.key, conv.id), aiLed: conv.ai_led });
   });

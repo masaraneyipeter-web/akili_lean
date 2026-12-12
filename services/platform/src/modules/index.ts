@@ -3,6 +3,7 @@ import { registerChannel } from './gw-channel';
 import { registerConnections } from './gw-channel/connections';
 import { registerEmail } from './gw-channel/email';
 import { registerWhatsApp } from './gw-channel/whatsapp';
+import { registerLlm } from './gw-llm';
 import { registerAiOrchestrator } from './svc-ai-orchestrator';
 import { registerAiops } from './svc-aiops';
 import { registerAnalytics } from './svc-analytics';
@@ -37,6 +38,7 @@ export function registerModules(app: FastifyInstance, opts: { workers: boolean }
   registerKnowledge(app);
   registerTickets(app, app.log);
   registerAiops(app);
+  registerLlm(app.log);
   registerAiOrchestrator(app.log);
   registerBilling(app, app.log);
   registerAnalytics(app);

@@ -13,7 +13,7 @@
 export {};
 
 interface Msg { id: string; role: 'customer' | 'ai_agent' | 'human_agent' | 'system'; author?: string; text: string; at: number; kind?: string; pending?: boolean; failed?: boolean }
-interface Cfg { brandName: string; accent: string; greeting: string; aiEnabled: boolean; quickReplies: string[] }
+interface Cfg { brandName: string; accent: string; greeting: string; aiEnabled: boolean; quickReplies: string[]; humanCheckSiteKey?: string | null }
 interface Saved { visitorId?: string; token?: string; conversationId?: string; queue: { clientId: string; text: string; at: number }[] }
 
 const script = (document.currentScript as HTMLScriptElement | null) ?? document.querySelector<HTMLScriptElement>('script[data-akili-key]');
@@ -39,8 +39,12 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<T> 
   if (saved.token) headers['x-akili-visitor'] = saved.token;
   const res = await fetch(`${API}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   if (!res.ok) {
-    const err = new Error(`${res.status}`) as Error & { status: number };
+    const err = new Error(`${res.status}`) as Error & { status: number; humanCheck?: boolean };
     err.status = res.status;
+    if (res.status === 403) {
+      const code = ((await res.json().catch(() => null)) as { error?: { code?: string } } | null)?.error?.code ?? '';
+      err.humanCheck = code.startsWith('human_check');
+    }
     throw err;
   }
   return res.json() as Promise<T>;
@@ -156,11 +160,53 @@ function setBanner(text: string | null) {
   if (text) { banner.textContent = text; banner.hidden = false; } else banner.hidden = true;
 }
 
+// ── Bot check (Cloudflare Turnstile) ──────────────────────────────────────────────────────────────
+// Only when the platform has Turnstile keys, and only when a chat starts. Most visitors never see it
+// (interaction-only); the host page must allow https://challenges.cloudflare.com (script and frame).
+interface Turnstile { render(el: HTMLElement, o: Record<string, unknown>): string; remove(id: string): void }
+let turnstile: Promise<Turnstile> | null = null;
+function loadTurnstile(): Promise<Turnstile> {
+  turnstile ??= new Promise<Turnstile>((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    s.async = true;
+    s.onload = () => resolve((window as unknown as { turnstile: Turnstile }).turnstile);
+    s.onerror = () => { turnstile = null; reject(new Error('bot check unavailable')); };
+    document.head.append(s);
+  });
+  return turnstile;
+}
+async function humanToken(): Promise<string | undefined> {
+  const sitekey = cfg.humanCheckSiteKey;
+  if (!sitekey) return undefined;
+  const ts = await loadTurnstile();
+  // Turnstile's frame lives in the page, not in the widget's shadow root; placed just above the chat panel.
+  const box = document.createElement('div');
+  box.setAttribute('data-akili-check', '');
+  box.style.cssText = 'position:fixed;right:24px;bottom:100px;z-index:2147483647';
+  document.body.append(box);
+  let id = '';
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      id = ts.render(box, { sitekey, action: 'chat_start', appearance: 'interaction-only',
+        callback: resolve, 'error-callback': () => reject(new Error('bot check failed')), 'timeout-callback': () => reject(new Error('bot check timed out')) });
+    });
+  } finally {
+    if (id) ts.remove(id);
+    box.remove();
+  }
+}
+
 // ── Session and transport ─────────────────────────────────────────────────────────────────────────
 async function ensureSession() {
   if (saved.token && !closed) return;
+  let token: string | undefined;
+  try { token = await humanToken(); } catch {
+    throw Object.assign(new Error('bot check'), { humanCheck: true });
+  }
   const r = await api<{ conversationId: string; visitorId: string; token: string }>('POST', '/v1/widget/sessions', {
     key: KEY, visitorId: saved.visitorId, name: script?.dataset.akiliName, email: script?.dataset.akiliEmail, language: navigator.language?.slice(0, 5),
+    humanToken: token,
   });
   saved = { ...saved, visitorId: r.visitorId, token: r.token, conversationId: r.conversationId };
   save();
@@ -234,6 +280,11 @@ async function drain() {
       save();
     } catch (e) {
       const st = (e as { status?: number }).status;
+      if ((e as { humanCheck?: boolean }).humanCheck) { // keep the message; the visitor can retry after reloading
+        for (const m of messages) if (saved.queue.some((x) => x.clientId === m.id)) { m.pending = false; m.failed = true; }
+        setBanner('We couldn’t confirm you’re a person. Please reload the page and try again.');
+        break;
+      }
       if (st === 409) { closed = true; saved.token = undefined; save(); continue; } // chat ended: next attempt opens a new one
       if (st && st >= 400 && st < 500 && st !== 429) { saved.queue.shift(); save(); continue; }
       for (const m of messages) if (saved.queue.some((x) => x.clientId === m.id)) { m.pending = false; m.failed = true; }

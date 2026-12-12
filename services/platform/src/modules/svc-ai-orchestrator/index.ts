@@ -131,6 +131,8 @@ async function runTurn(e: DispatchedEvent, log: FastifyBaseLogger) {
       const res = await complete({ ctx, organizationId: conv.organization_id, conversationId, purpose: 'turn', route: agent.model_route, system, tools, messages,
         promptName: setup.prompt.name, promptVersion: setup.prompt.version }, Number(agent.monthly_budget_usd), log);
       if (res.stopReason === 'refusal') { outcome = { kind: 'fail', reason: 'ai_declined' }; break; }
+      // Cut off at the token limit: a tool call in it may be incomplete, so nothing from it is used.
+      if (res.stopReason === 'max_tokens') { outcome = { kind: 'fail', reason: 'no_grounded_reply' }; break; }
       const uses = res.content.filter((b): b is Extract<Block, { type: 'tool_use' }> => b.type === 'tool_use');
       if (!uses.length) { outcome = { kind: 'fail', reason: 'no_grounded_reply' }; break; }
       messages.push({ role: 'assistant', content: res.content as never });

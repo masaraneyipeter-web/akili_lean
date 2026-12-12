@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { useEffect } from 'react';
 import { SUPERVISOR, type RoutePath } from '../lib/constants';
+import { SHOW_UNBUILT } from '../lib/unbuilt';
 import { useApprovals, useEscalationState } from '../store/approvals';
 import { startLiveFeed, useLive } from '../store/live';
 import { orgLabel, useOrgFilter, useOrgIds } from '../store/org';
@@ -167,7 +168,7 @@ export function Shell() {
   useEffect(() => startLiveFeed(), []);
   useHotkeys({ 'shift+f': () => useUi.getState().setFloor(true) }, !floor);
 
-  const nav: NavItem[] = [
+  const allNav: NavItem[] = [
     { to: '/', label: 'Live overview', icon: Gauge, section: 'Real time' },
     { to: '/agents', label: 'Agents', icon: Users, section: 'Real time' },
     { to: '/queues', label: 'Queues', icon: ListOrdered, section: 'Real time' },
@@ -179,6 +180,7 @@ export function Shell() {
     { to: 'v1:wfm', label: 'Workforce', icon: CalendarClock, section: 'Coming in V1', badge: <Badge tone="outline">V1</Badge> },
     { to: 'v1:qa', label: 'Quality & coaching', icon: Star, section: 'Coming in V1', badge: <Badge tone="outline">V1</Badge> },
   ];
+  const nav = SHOW_UNBUILT ? allNav : allNav.filter((n) => !['/approvals', '/escalations', '/alerts'].includes(n.to) && !n.to.startsWith('v1:'));
 
   return (
     <>

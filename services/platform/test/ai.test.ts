@@ -5,7 +5,8 @@ import { buildApp } from '../src/app';
 import { closePool } from '../src/lib/db';
 import { handlersFor, type DispatchedEvent } from '../src/lib/events';
 import { scripted, type LlmRequest } from '../src/modules/gw-llm';
-import { ownerClient, seedOrg, seedTenant, type SeededOrg } from './fixtures';
+import { capturedEmails } from '../src/modules/gw-channel/email';
+import { drain, ownerClient, seedOrg, seedTenant, type SeededOrg } from './fixtures';
 
 /** The AI agent: disclosure first, grounded-or-silent answers, and every way it hands over to a person. */
 describe('AI agent and handover', () => {
@@ -183,6 +184,79 @@ describe('AI agent and handover', () => {
     const cv = await conv(s.conversationId);
     expect(cv.handover.reasonCode).toBe('ai_budget_exhausted');
     expect((await visible(s.token)).items.some((m: any) => m.kind === 'transition')).toBe(false);
+  });
+
+  it('stops at the operator’s monthly cap for the whole tenant, whatever the organisation budget', async () => {
+    const tenantId = (await c.query(`select tenant_id from app.ai_agent where id = $1`, [org.rows.ai_agent])).rows[0].tenant_id;
+    await c.query(`update platform.tenant set ai_monthly_cap_usd = 0 where id = $1`, [tenantId]);
+    try {
+      scripted.push(() => [toolUse('send_reply', { text: 'x', kind: 'acknowledgement', cited_article_ids: [], confidence: 1 })]);
+      const s = await session();
+      await say(s.token, 'Hello');
+      await turn();
+      expect(scripted.pending()).toBe(1); // the model was never called
+      expect((await conv(s.conversationId)).handover.reasonCode).toBe('ai_budget_exhausted');
+    } finally {
+      await c.query(`update platform.tenant set ai_monthly_cap_usd = 50 where id = $1`, [tenantId]);
+      scripted.clear();
+    }
+  });
+
+  it('emails the operator and the customer’s admins at 80% and 100% of the cap, once each per month', async () => {
+    const tenantId = org.tenantId;
+    const admin = `admin-${tenantId.slice(0, 8)}@example.test`;
+    await c.query(`insert into app.app_user (tenant_id, organization_id, email, name, role, status) values ($1,$2,$3,'Ada Admin','admin','active')`, [tenantId, org.orgId, admin]);
+    const spent = Number((await c.query(`select coalesce(sum(cost_usd),0)::float as s from app.llm_call where tenant_id = $1 and created_at >= date_trunc('month', now())`, [tenantId])).rows[0].s);
+    // One scripted call on the balanced model costs 0.0004 USD: set the cap so that call takes spend to exactly 100%.
+    await c.query(`update platform.tenant set ai_monthly_cap_usd = $2 where id = $1`, [tenantId, spent + 0.00039]); // a hair under, against rounding
+    process.env.OPERATOR_EMAIL = 'ops@akili.example';
+    const reply = () => [toolUse('send_reply', { text: 'Card refunds take 5 working days.', kind: 'answer', cited_article_ids: [articleId], confidence: 0.95 })];
+    const mailsTo = (to: string) => capturedEmails.filter((m) => m.to === to).map((m) => m.subject);
+    try {
+      scripted.push(reply);
+      const a = await session();
+      await say(a.token, 'refund?');
+      await turn();
+      const keys = (await c.query(`select dedupe_key from app.job where tenant_id = $1 and kind = 'llm.cap_alert' order by dedupe_key`, [tenantId])).rows.map((r) => r.dedupe_key);
+      expect(keys.map((k: string) => k.split(':').at(-1))).toEqual(['100', '80']);
+      await drain(c, tenantId, new Set(), { allJobs: true });
+      expect(mailsTo('ops@akili.example')).toEqual(expect.arrayContaining([expect.stringContaining('80% of the AI cap used'), expect.stringContaining('AI cap reached')]));
+      expect(mailsTo(admin)).toEqual(expect.arrayContaining(['You have used 80% of this month\'s AI allowance', 'Your AI allowance for this month is used up']));
+
+      // At the cap the next chat goes to people, and nobody is emailed again this month.
+      scripted.push(reply);
+      const b = await session();
+      await say(b.token, 'refund?');
+      await turn();
+      expect((await conv(b.conversationId)).handover.reasonCode).toBe('ai_budget_exhausted');
+      expect(Number((await c.query(`select count(*) from app.job where tenant_id = $1 and kind = 'llm.cap_alert'`, [tenantId])).rows[0].count)).toBe(2);
+    } finally {
+      delete process.env.OPERATOR_EMAIL;
+      scripted.clear();
+      await c.query(`update platform.tenant set ai_monthly_cap_usd = 50 where id = $1`, [tenantId]);
+    }
+  });
+
+  it('runs the balanced model by default and the premium model only when an admin chooses it', async () => {
+    expect((await c.query(`select model_route from app.ai_agent where id = $1`, [org.rows.ai_agent])).rows[0].model_route).toBe('balanced');
+    const reply = () => [toolUse('send_reply', { text: 'Card refunds take 5 working days.', kind: 'answer', cited_article_ids: [articleId], confidence: 0.95 })];
+    scripted.push(reply);
+    const a = await session();
+    await say(a.token, 'refund?');
+    await turn();
+    expect((await c.query(`select model from app.llm_call where conversation_id = $1`, [a.conversationId])).rows.map((r) => r.model)).toEqual(['claude-sonnet-5-5']);
+
+    await c.query(`update app.ai_agent set model_route = 'premium' where id = $1`, [org.rows.ai_agent]);
+    try {
+      scripted.push(reply);
+      const b = await session();
+      await say(b.token, 'refund?');
+      await turn();
+      expect((await c.query(`select model from app.llm_call where conversation_id = $1`, [b.conversationId])).rows.map((r) => r.model)).toEqual(['claude-opus-5-5']);
+      await expect(c.query(`update app.ai_agent set model_route = 'standard' where id = $1`, [org.rows.ai_agent])).rejects.toThrow(/ai_agent_model_route/);
+    } finally {
+      await c.query(`update app.ai_agent set model_route = 'balanced' where id = $1`, [org.rows.ai_agent]);
+    }
   });
 
   it('hands over when the model ends without a tool call or the provider fails', async () => {

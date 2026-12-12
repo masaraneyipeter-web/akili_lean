@@ -52,7 +52,7 @@ const aiMsg = (text: string, extra: Partial<Message> = {}): Message => ({
   text,
   at: Date.now(),
   confidence: 0.9,
-  model: 'gw-llm/standard',
+  model: 'gw-llm/balanced',
   promptVersion: 'nyota-support@22',
   ...extra,
 });

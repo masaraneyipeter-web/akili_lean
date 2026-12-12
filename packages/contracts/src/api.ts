@@ -16,6 +16,14 @@ export type ConfigKind = (typeof CONFIG_KINDS)[number];
 /** Kinds whose published version the platform acts on (projected onto its operational tables). */
 export const PROJECTED_KINDS = ['orgs', 'skills', 'calendars', 'slaPolicies', 'queues', 'dispositionSets', 'webChat', 'aiAgents', 'articles'] as const satisfies readonly ConfigKind[];
 
+/**
+ * AI model routes (ai_agent.model_route). Balanced is the default; premium, the most capable and most expensive,
+ * runs only where an admin chooses it. gw-llm maps each route to a model.
+ */
+export const MODEL_ROUTES = ['economy', 'balanced', 'premium'] as const;
+export type ModelRoute = (typeof MODEL_ROUTES)[number];
+export const DEFAULT_MODEL_ROUTE: ModelRoute = 'balanced';
+
 export const FieldChangeSchema = z.object({ field: z.string().max(200), before: z.string().max(4000), after: z.string().max(4000) });
 
 const Payload = z.record(z.unknown()).refine((p) => JSON.stringify(p).length <= 256_000, 'Configuration object is too large');
