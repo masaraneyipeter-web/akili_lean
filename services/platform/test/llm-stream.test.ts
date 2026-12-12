@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AnthropicProvider, LlmStalled } from '../src/modules/gw-llm';
+import { AnthropicProvider, LlmStalled, ProviderLimitReached } from '../src/modules/gw-llm';
 
 /**
  * The real provider against a local stand-in for the Messages API's event stream: a long answer that keeps
@@ -99,5 +99,63 @@ describe('ai-smoke', () => {
       delete process.env.ANTHROPIC_API_KEY;
       await new Promise((r) => server.close(r));
     }
+  });
+});
+
+/**
+ * Anthropic account limits against a local stand-in for the Messages API: each is one request, never retried,
+ * and comes back as ProviderLimitReached. An ordinary rate limit is still retried.
+ */
+describe('provider account limits', () => {
+  let server: Server;
+  let requests = 0;
+  let reply: { status: number; body: object; headers?: Record<string, string> } = { status: 400, body: {} };
+  const err = (type: string, message: string, code?: string) => ({ type: 'error', error: { type, message, ...(code ? { details: { error_code: code } } : {}) }, request_id: 'req_test' });
+
+  beforeAll(async () => {
+    server = createServer(async (req, res) => {
+      requests++;
+      for await (const _ of req) { /* drain the body */ }
+      res.writeHead(reply.status, { 'content-type': 'application/json', ...(reply.headers ?? {}) });
+      res.end(JSON.stringify(reply.body));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    process.env.ANTHROPIC_API_KEY = 'test-key-not-real';
+    process.env.AKILI_LLM_MAX_RETRIES = '2';
+  });
+  afterAll(async () => {
+    for (const k of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'AKILI_LLM_MAX_RETRIES']) delete process.env[k];
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  });
+  const req = { ctx: { tenantId: 't', orgIds: ['o'] }, organizationId: 'o', purpose: 'turn', route: 'balanced', system: 's', tools: [],
+    messages: [{ role: 'user' as const, content: 'hi' }], promptName: 'p', promptVersion: 1 };
+  const call = () => new AnthropicProvider().complete('claude-sonnet-5-5', req as never);
+
+  it.each([
+    ['a workspace spend limit you set (400)', 400, err('invalid_request_error', 'You have reached your specified workspace API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.'), 'spend_limit'],
+    ['an organisation spend limit you set (400)', 400, err('invalid_request_error', 'You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC.'), 'spend_limit'],
+    ['the usage tier’s monthly cap (429)', 429, err('rate_limit_error', 'You have reached your API usage limits: ...', 'enforced_spend_limit_reached'), 'spend_limit'],
+    ['a contract spend limit (429)', 429, err('rate_limit_error', 'Contract limit', 'contract_spend_limit_reached'), 'spend_limit'],
+    ['a billing problem (402)', 402, err('billing_error', 'Billing problem'), 'billing'],
+  ])('%s: one request, no retry, ProviderLimitReached', async (_name, status, body, kind) => {
+    reply = { status, body }; requests = 0;
+    const e = await call().catch((x) => x);
+    expect(e).toBeInstanceOf(ProviderLimitReached);
+    expect((e as ProviderLimitReached).kind).toBe(kind);
+    expect(requests).toBe(1);
+  });
+
+  it('leaves other errors as they are: a bad request is not a limit, and an ordinary rate limit is still retried', async () => {
+    reply = { status: 400, body: err('invalid_request_error', 'messages: field required') }; requests = 0;
+    const bad = await call().catch((x) => x);
+    expect(bad).not.toBeInstanceOf(ProviderLimitReached);
+    expect(requests).toBe(1);
+
+    reply = { status: 429, body: err('rate_limit_error', 'Too many requests'), headers: { 'retry-after-ms': '10' } }; requests = 0;
+    const limited = await call().catch((x) => x);
+    expect(limited).not.toBeInstanceOf(ProviderLimitReached);
+    expect(requests).toBe(3); // the first try and two retries
   });
 });

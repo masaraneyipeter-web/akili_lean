@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { closePool } from '../src/lib/db';
 import { handlersFor, type DispatchedEvent } from '../src/lib/events';
-import { scripted, type LlmRequest } from '../src/modules/gw-llm';
+import { ProviderLimitReached, providerPause, scripted, type LlmRequest } from '../src/modules/gw-llm';
 import { capturedEmails } from '../src/modules/gw-channel/email';
 import { drain, ownerClient, seedOrg, seedTenant, type SeededOrg } from './fixtures';
 
@@ -234,6 +234,58 @@ describe('AI agent and handover', () => {
       delete process.env.OPERATOR_EMAIL;
       scripted.clear();
       await c.query(`update platform.tenant set ai_monthly_cap_usd = 50 where id = $1`, [tenantId]);
+    }
+  });
+
+  it('when the Anthropic account hits its spend limit: people answer, with the reason, no retry, no error for the visitor', async () => {
+    const tenantId = org.tenantId;
+    process.env.OPERATOR_EMAIL = 'ops@akili.example';
+    const reply = () => [toolUse('send_reply', { text: 'x', kind: 'acknowledgement', cited_article_ids: [], confidence: 1 })];
+    try {
+      scripted.push(() => { throw new ProviderLimitReached('spend_limit'); }, reply);
+      const a = await session();
+      expect((await say(a.token, 'Where is my refund?')).statusCode).toBe(201);
+      await turn();
+      expect(scripted.pending()).toBe(1); // one call, not retried
+      const cv = await conv(a.conversationId);
+      expect(cv.handover.reasonCode).toBe('ai_provider_spend_limit');
+      expect(cv.handover.reasonText).toMatch(/spend limit/);
+      expect(Number((await c.query(`select count(*) from app.work_item where conversation_id = $1`, [a.conversationId])).rows[0].count)).toBe(1);
+      const call = (await c.query(`select success, error_code from app.llm_call where conversation_id = $1`, [a.conversationId])).rows;
+      expect(call).toEqual([{ success: false, error_code: 'provider_spend_limit' }]);
+
+      // The visitor sees their message and the disclosure, nothing about an error or a limit.
+      const seenByVisitor = await app.inject({ method: 'GET', url: '/v1/widget/messages', headers: { 'x-akili-visitor': a.token } });
+      expect(seenByVisitor.statusCode).toBe(200);
+      const items = seenByVisitor.json().items as { kind: string; body: string }[];
+      expect(items.some((m) => m.kind === 'transition')).toBe(false);
+      expect(items.some((m) => /error|limit|problem|unavailable/i.test(m.body ?? ''))).toBe(false);
+
+      // While paused, the next chat goes straight to people without calling the provider.
+      const b = await session();
+      await say(b.token, 'Hello?');
+      await turn();
+      expect(scripted.pending()).toBe(1);
+      expect((await conv(b.conversationId)).handover.reasonCode).toBe('ai_provider_spend_limit');
+
+      // The operator is told once a day, with what to do.
+      expect(Number((await c.query(`select count(*) from app.job where kind = 'llm.provider_limit' and tenant_id = $1`, [tenantId])).rows[0].count)).toBe(1);
+      await drain(c, tenantId, new Set(), { allJobs: true });
+      const mail = capturedEmails.filter((m) => m.to === 'ops@akili.example' && m.subject.includes('Anthropic spend limit'));
+      expect(mail).toHaveLength(1);
+      expect(mail[0]!.text).toMatch(/Spend limits/);
+
+      // Once the pause ends (the limit was raised), the AI answers again.
+      providerPause.clear();
+      const d = await session();
+      await say(d.token, 'Hi again');
+      await turn();
+      expect(scripted.pending()).toBe(0);
+      expect((await conv(d.conversationId)).handover).toBeNull();
+    } finally {
+      delete process.env.OPERATOR_EMAIL;
+      providerPause.clear();
+      scripted.clear();
     }
   });
 
